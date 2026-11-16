@@ -15,3 +15,7 @@ with SIGReg preventing collapse. Compared against a standard LeJEPA baseline.
 
 ## Environment
 conda env: `jepa-reid` (Python 3.11, PyTorch + CUDA)
+
+## Recreating the environment
+conda env create -f environment.yml
+If PyTorch installs without GPU support, reinstall it using the CUDA command from pytorch.org.
