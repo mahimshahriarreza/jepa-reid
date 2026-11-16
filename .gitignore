@@ -1,0 +1,22 @@
+# Python caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Datasets and training outputs (too large for Git)
+data/
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Experiment-tracking folders and logs
+wandb/
+runs/
+*.log
+
+# Secrets and editor/OS files
+.env
+.vscode/
+Thumbs.db
