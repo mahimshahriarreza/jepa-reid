@@ -17,7 +17,7 @@ import torch
 import torch.nn.functional as F
 
 from jepa_reid.data import ClipDataset, build_clips, load_split
-from jepa_reid.eval import cosine_distance, evaluate
+from jepa_reid.eval import camera_normalise, cosine_distance, evaluate
 from jepa_reid.eval.extract import extract_features
 
 
@@ -37,6 +37,7 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     rank1, rank5, maps = [], [], []
+    rank1_n, maps_n = [], []  # camera-normalised
     start = time.time()
     for s in range(args.splits):
         _, test_people = load_split(args.root, s)
@@ -50,12 +51,21 @@ def main():
                                       num_workers=args.workers, device=device)
         cmc, mAP = evaluate(cosine_distance(qf, gf), qp, gp, qc, gc)
         rank1.append(cmc[0]); rank5.append(cmc[4]); maps.append(mAP)
-        print(f"split {s}: Rank-1 {cmc[0]:.1%}  Rank-5 {cmc[4]:.1%}  mAP {mAP:.1%}")
+
+        # Camera-normalised: subtract each camera's average fingerprint
+        feats = camera_normalise(np.concatenate([qf, gf]), np.concatenate([qc, gc]))
+        qn, gn = feats[:len(qf)], feats[len(qf):]
+        cmc_n, mAP_n = evaluate(cosine_distance(qn, gn), qp, gp, qc, gc)
+        rank1_n.append(cmc_n[0]); maps_n.append(mAP_n)
+        print(f"split {s}: Rank-1 {cmc[0]:.1%}  Rank-5 {cmc[4]:.1%}  mAP {mAP:.1%}  "
+              f"| camera-normalised: Rank-1 {cmc_n[0]:.1%}  mAP {mAP_n:.1%}")
 
     print(f"\nPixel baseline over {args.splits} splits ({time.time() - start:.0f} s):")
     print(f"  Rank-1 {np.mean(rank1):.1%} ± {np.std(rank1):.1%}")
     print(f"  Rank-5 {np.mean(rank5):.1%} ± {np.std(rank5):.1%}")
     print(f"  mAP    {np.mean(maps):.1%} ± {np.std(maps):.1%}")
+    print(f"  camera-normalised: Rank-1 {np.mean(rank1_n):.1%} ± {np.std(rank1_n):.1%}, "
+          f"mAP {np.mean(maps_n):.1%} ± {np.std(maps_n):.1%}")
     print(f"  (chance Rank-1 with {len(query)} people: {1 / len(query):.2%})")
 
 

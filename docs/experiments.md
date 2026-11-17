@@ -36,3 +36,18 @@ One entry per run, including failed runs. Template:
   and no cross-camera pairs are ever seen, so the model increasingly encodes scene/camera detail rather than identity.
   Contradicts LeJEPA's loss–performance correlation (shown on ImageNet), likely because "same image" ≠ "same identity across cameras".
 - **Next:** diagnostic distance analysis to test the shortcut hypothesis; keep per-eval checkpoints
+
+## EXP-004 – Shortcut diagnostic (split 0 test people)
+- **Result:** nearest neighbour from same camera: pixels 90%, untrained 92%, LeJEPA ep100 99%.
+  Same-person-cross-camera vs other-person-cross-camera distance: pixels 0.61 vs 0.80, LeJEPA 0.32 vs 0.35.
+- **Interpretation:** camera bias is already present in raw pixels (camera difference > person difference).
+  LeJEPA training strengthened it (90% → 99%) and weakened the person signal. Supports the shortcut hypothesis;
+  "increasing over training" still to be shown (epoch 30 vs 100).
+
+  ## EXP-005 – Camera-aware normalisation (test-time, split 0)
+- **Change:** subtract each camera's mean fingerprint before matching (camera IDs only, no identity labels)
+- **Result:** LeJEPA ep100 Rank-1 2.7% → 12.0%, mAP 8.3% → 20.4%; pixels 10.7% → 14.0% (10-split: 13.9% ± 1.1%, mAP 24.5%);
+  untrained 0.7% → 1.3%. Nearest neighbour same camera: LeJEPA 99% → 98%.
+- **Interpretation:** LeJEPA's identity information was largely hidden under a camera offset (4.4× gain vs 1.3× for pixels),
+  confirming training made fingerprints camera-heavy. Still below the normalised pixel floor (13.9%).
+  Camera grouping persists, so the camera effect is not just a constant offset → address it during training (EXP-A/B).

@@ -22,7 +22,7 @@ import torch
 from jepa_reid.data import load_split
 from jepa_reid.data.frame_cache import frames_of_clips, load_frame_cache, select_clips
 from jepa_reid.data.gpu_augment import make_views
-from jepa_reid.eval import cosine_distance, evaluate
+from jepa_reid.eval import camera_normalise, cosine_distance, evaluate
 from jepa_reid.eval.features import effective_rank, fingerprints_from_cache
 from jepa_reid.losses import SIGReg
 from jepa_reid.models import vit_small, vit_tiny
@@ -59,7 +59,9 @@ def run_eval(encoder, frames, cache, test_clips):
     q, g = cam == 0, cam == 1
     f = feats.cpu().numpy()
     cmc, mAP = evaluate(cosine_distance(f[q], f[g]), pid[q], pid[g], cam[q], cam[g])
-    return cmc[0], cmc[4], mAP, effective_rank(feats)
+    fn = camera_normalise(f, cam)  # same fingerprints with each camera's average removed
+    cmc_n, mAP_n = evaluate(cosine_distance(fn[q], fn[g]), pid[q], pid[g], cam[q], cam[g])
+    return cmc[0], cmc[4], mAP, effective_rank(feats), cmc_n[0], mAP_n
 
 
 def main():
@@ -95,12 +97,13 @@ def main():
 
     log_f = open(out / "log.csv", "w", newline="")
     log = csv.writer(log_f)
-    log.writerow(["epoch", "loss", "invariance", "sigreg", "lr", "rank1", "rank5", "mAP", "eff_rank", "seconds"])
+    log.writerow(["epoch", "loss", "invariance", "sigreg", "lr", "rank1", "rank5", "mAP", "eff_rank", "seconds", "rank1_camnorm", "mAP_camnorm"])
 
     # Epoch 0 = untrained network: a free extra baseline ("architecture alone, no learning")
-    r1, r5, mAP, er = run_eval(encoder, frames, cache, test_clips)
-    print(f"epoch   0 (untrained): Rank-1 {r1:.1%}  mAP {mAP:.1%}  eff.rank {er:.1f}")
-    log.writerow([0, "", "", "", "", r1, r5, mAP, er, 0])
+    r1, r5, mAP, er, r1n, mAPn = run_eval(encoder, frames, cache, test_clips)
+    print(f"epoch   0 (untrained): Rank-1 {r1:.1%}  mAP {mAP:.1%}  eff.rank {er:.1f}  "
+          f"| camera-normalised: Rank-1 {r1n:.1%}  mAP {mAPn:.1%}")
+    log.writerow([0, "", "", "", "", r1, r5, mAP, er, 0, r1n, mAPn])
 
     start = time.time()
     for epoch in range(1, args.epochs + 1):
@@ -121,14 +124,16 @@ def main():
 
         loss_m, inv_m, reg_m = (sums / steps_per_epoch).tolist()
         lr = sched.get_last_lr()[0]
-        row = [epoch, loss_m, inv_m, reg_m, lr, "", "", "", "", round(time.time() - start)]
+        row = [epoch, loss_m, inv_m, reg_m, lr, "", "", "", "", round(time.time() - start), "", ""]
         msg = (f"epoch {epoch:3d}: loss {loss_m:.4f}  invariance {inv_m:.4f}  sigreg {reg_m:.3f}  "
                f"lr {lr:.1e}  ({time.time() - start:.0f} s)")
 
         if epoch % args.eval_every == 0 or epoch == args.epochs:
-            r1, r5, mAP, er = run_eval(encoder, frames, cache, test_clips)
+            r1, r5, mAP, er, r1n, mAPn = run_eval(encoder, frames, cache, test_clips)
             row[5:9] = [r1, r5, mAP, er]
-            msg += f"\n           Rank-1 {r1:.1%}  Rank-5 {r5:.1%}  mAP {mAP:.1%}  eff.rank {er:.1f}"
+            row[10:12] = [r1n, mAPn]
+            msg += (f"\n           Rank-1 {r1:.1%}  Rank-5 {r5:.1%}  mAP {mAP:.1%}  eff.rank {er:.1f}"
+                    f"  | camera-normalised: Rank-1 {r1n:.1%}  mAP {mAPn:.1%}")
             torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch},
                        out / f"checkpoint_ep{epoch:03d}.pt")  # keep one per evaluation, to compare later
         print(msg)

@@ -56,3 +56,19 @@ def evaluate(distmat, q_pids, g_pids, q_camids, g_camids, max_rank=20):
 
     assert all_cmc, "no query had a match in the gallery"
     return np.mean(all_cmc, axis=0), float(np.mean(all_ap))
+
+
+def camera_normalise(feats, cams):
+    """Subtract each camera's average fingerprint from that camera's fingerprints.
+
+    The part of a fingerprint that every clip from one camera shares ("what this camera
+    looks like") is removed; what remains is what makes each clip different from a typical
+    clip of its camera -- hopefully mostly the person.
+    Uses camera IDs (recording metadata), never identity labels. The averages are taken
+    over the clips being evaluated (no labels needed).
+    """
+    feats = np.asarray(feats, dtype=np.float64).copy()
+    cams = np.asarray(cams)
+    for c in np.unique(cams):
+        feats[cams == c] -= feats[cams == c].mean(axis=0)
+    return feats
