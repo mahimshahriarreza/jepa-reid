@@ -21,3 +21,18 @@ One entry per run, including failed runs. Template:
 - **Interpretation:** ~13x chance, so clothing colour is a real cue, but 91% of queries fail because
   lighting and viewpoint change colours between cameras. Split-to-split spread (6.7–10.7%) means
   differences under ~1.5 points between models are not meaningful. This is the floor every learned model must beat.
+
+## EXP-002 – Untrained ViT-Tiny
+- **Result:** Rank-1 0.7%, mAP 4.6% (split 0), i.e. chance
+- **Interpretation:** random initial weights make the summary nearly independent of the input; all later performance comes from training
+
+## EXP-003 – LeJEPA baseline, ViT-Tiny, iLIDS-VID split 0, 100 epochs, λ=0.05
+- **Question:** Does image-level LeJEPA learn re-ID features from 150 unlabeled people?
+- **Expectation:** modestly above the pixel floor (8.9%)
+- **Result:** best Rank-1 8.7% (epoch 30), best mAP 16.7% (epoch 50); final Rank-1 2.7%, mAP 8.3%.
+  Loss fell throughout (0.55 → 0.30 after epoch 30); effective rank rose to 121/192 (no collapse); 44 min
+- **Interpretation:** never beat raw pixels; re-ID peaked early, then declined while the training loss kept improving,
+  so the training task and re-ID diverge. Hypothesis: shortcut learning — crops of one frame share background and camera,
+  and no cross-camera pairs are ever seen, so the model increasingly encodes scene/camera detail rather than identity.
+  Contradicts LeJEPA's loss–performance correlation (shown on ImageNet), likely because "same image" ≠ "same identity across cameras".
+- **Next:** diagnostic distance analysis to test the shortcut hypothesis; keep per-eval checkpoints
