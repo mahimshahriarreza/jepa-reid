@@ -45,6 +45,17 @@ def get_args():
     p.add_argument("--warmup", type=int, default=10, help="warm-up epochs")
     p.add_argument("--eval-every", type=int, default=10)
     p.add_argument("--seed", type=int, default=0)
+    # Colour augmentation (EXP-A). Defaults = the original baseline settings.
+    p.add_argument("--grey-p", type=float, default=0.2, help="chance a view is made greyscale")
+    p.add_argument("--channel-gain", type=float, default=0.0,
+                   help="per-channel R/G/B gain range +-g (camera tint simulation); 0 = off")
+    # Crop settings (defaults = the original baseline settings)
+    p.add_argument("--local-scale", type=float, nargs=2, default=[0.1, 0.4],
+                   help="area share range for local (small) crops")
+    p.add_argument("--bg-swap-p", type=float, default=0.0,
+                   help="chance each view gets a new background (EXP-B; needs data/<root>/masks_cache.pt); 0 = off")
+    p.add_argument("--centre", type=float, default=1.0,
+                   help="how far crop centres may wander from the middle (1 = anywhere, 0.5 = middle half)")
     return p.parse_args()
 
 
@@ -76,6 +87,9 @@ def main():
     # ---- data: everything on the GPU
     cache = load_frame_cache(args.root)
     frames = cache["frames"].to(device)
+    masks = None
+    if args.bg_swap_p > 0:  # person masks from scripts/make_masks.py
+        masks = torch.load(Path(args.root) / "masks_cache.pt").to(device)
     train_people, test_people = load_split(args.root, args.split)
     train_frames = frames_of_clips(cache, select_clips(cache, train_people)).to(device)
     test_clips = select_clips(cache, test_people)
@@ -110,8 +124,12 @@ def main():
         perm = torch.randperm(len(train_frames), device=device)
         sums = torch.zeros(3, device=device)
         for step in range(steps_per_epoch):
-            batch = frames[train_frames[perm[step * args.batch:(step + 1) * args.batch]]]
-            views = make_views(batch, args.n_global, args.n_local)
+            idx = train_frames[perm[step * args.batch:(step + 1) * args.batch]]
+            batch = frames[idx]
+            views = make_views(batch, args.n_global, args.n_local,
+                               local_scale=tuple(args.local_scale), centre=args.centre,
+                               grey_p=args.grey_p, channel_gain=args.channel_gain,
+                               masks_u8=masks[idx] if masks is not None else None, bg_swap_p=args.bg_swap_p)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 _, z = model(views)
             loss, inv, reg = lejepa_loss(z, args.n_global, sigreg, args.lam)
