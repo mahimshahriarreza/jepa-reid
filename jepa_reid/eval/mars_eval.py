@@ -24,7 +24,7 @@ def fingerprints(frame_fn, frames_mm, n_tracklets, T=16, chunk=128, device="cuda
     with torch.no_grad():
         for i in range(0, n_tracklets, chunk):
             j = min(n_tracklets, i + chunk)
-            x = torch.from_numpy(np.ascontiguousarray(frames_mm[i * T:j * T])).to(device, non_blocking=True)
+            x = torch.from_numpy(np.array(frames_mm[i * T:j * T])).to(device, non_blocking=True)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 f = frame_fn(to_model_input(x))
             out.append(f.float().view(j - i, T, -1).mean(dim=1).cpu())
@@ -67,3 +67,24 @@ def describe(name, r):
     if "nn_same_cam" in r:
         s += f"  | NN same cam {r['nn_same_cam_camnorm']:.0%} (chance {r['nn_same_cam_chance']:.0%})"
     return s
+
+
+def tracklet_fingerprints(frame_fn, train, idx, T=16, chunk=128, device="cuda"):
+    """Fingerprints of TRAINING tracklets `idx` (rows of the train cache's meta), from T evenly
+    spaced cached frames each. Used to find cross-camera pseudo-pairs. Returns numpy [len(idx), D]."""
+    import torch
+
+    from jepa_reid.data.gpu_augment import to_model_input
+
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(idx), chunk):
+            block = idx[i:i + chunk]
+            rows = np.stack([s + np.linspace(0, n - 1, T).round().astype(np.int64)
+                             for s, n in zip(train["start"][block], train["length"][block])])
+            uniq, inv = np.unique(rows.ravel(), return_inverse=True)
+            x = torch.from_numpy(np.array(train["frames"][uniq])[inv]).to(device)
+            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                f = frame_fn(to_model_input(x))
+            out.append(f.float().view(len(block), T, -1).mean(dim=1).cpu())
+    return torch.cat(out).numpy()

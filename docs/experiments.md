@@ -83,11 +83,20 @@ One entry per run, including failed runs. Template:
 - NN same camera 78% (LeJEPA 69%, chance 19%): stronger within-camera identity, cross-camera gap not solved
 - Caveats: one seed; uses tracklets ≥ 8 cached frames (~82%)
 
-## EXP-012 – Camera analysis (MARS test, validation-chosen checkpoints)
-| | R1 | mAP | R1 cross-cam only | mAP cross-cam only | NN same cam | camera probe (chance 23%) |
-| raw pixels | 8.6 | 3.8 | 11.4 | 4.8 | 76% | 57% |
-| LeJEPA | 27.4 | 12.8 | 30.5 | 14.4 | 69% | 63% |
-| Temporal LeJEPA | 33.9 | 17.3 | 39.8 | 20.5 | 77% | 76% |
-- Temporal lead grows under cross-camera-only evaluation (+6.5 → +9.3 R1) → genuine cross-camera gain
-- Temporal model carries the most camera information (probe 76%) and pays the largest same-camera penalty (+5.9 R1 when removed)
-- Interpretation: temporal prediction amplifies both identity and camera features (single-camera clips); camera info is the next target
+  ## EXP-012 – Camera analysis (MARS test, validation-chosen checkpoints)
+  | | R1 | mAP | R1 cross-cam only | mAP cross-cam only | NN same cam | camera probe (chance 23%) |
+  | raw pixels | 8.6 | 3.8 | 11.4 | 4.8 | 76% | 57% |
+  | LeJEPA | 27.4 | 12.8 | 30.5 | 14.4 | 69% | 63% |
+  | Temporal LeJEPA | 33.9 | 17.3 | 39.8 | 20.5 | 77% | 76% |
+  - Temporal lead grows under cross-camera-only evaluation (+6.5 → +9.3 R1) → genuine cross-camera gain
+  - Temporal model carries the most camera information (probe 76%) and pays the largest same-camera penalty (+5.9 R1 when removed)
+  - Interpretation: temporal prediction amplifies both identity and camera features (single-camera clips); camera info is the next target
+
+  ## EXP-013 – Cross-camera pseudo-pairs (top 50% mutual NN, ~94% correct, ~275 people), fine-tune 10 epochs from EXP-011
+- vs control (same fine-tuning, no pairs), both chosen on validation (epoch 2):
+  standard R1 36.1 vs 32.7, mAP 18.2 vs 17.3; cross-camera-only R1 40.1 vs 39.8, mAP 20.6 vs 20.9;
+  camera probe 66% vs 78%; NN same cam 73% vs 77%
+- Pairs re-mined every 2 epochs: 488–535 pairs, 93–95% correct, 270–282 people (stable, no growth)
+- Validation peaks at epoch 2, then declines (mAP 32.1% → 26.6%); pair agreement → 0.01 (fixed pairs memorised)
+- **Interpretation:** pairs reduce camera information and the same-camera penalty (7.1 → 4.0 R1 points) but don't
+  improve cross-camera-only matching: confident pairs only cover already-matched identities. Next: all mutual pairs.
