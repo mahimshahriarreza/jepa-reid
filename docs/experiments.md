@@ -82,3 +82,12 @@ One entry per run, including failed runs. Template:
 - Prediction error 0.039 vs copy-the-past 0.694 → the predictor models motion, not just identity
 - NN same camera 78% (LeJEPA 69%, chance 19%): stronger within-camera identity, cross-camera gap not solved
 - Caveats: one seed; uses tracklets ≥ 8 cached frames (~82%)
+
+## EXP-012 – Camera analysis (MARS test, validation-chosen checkpoints)
+| | R1 | mAP | R1 cross-cam only | mAP cross-cam only | NN same cam | camera probe (chance 23%) |
+| raw pixels | 8.6 | 3.8 | 11.4 | 4.8 | 76% | 57% |
+| LeJEPA | 27.4 | 12.8 | 30.5 | 14.4 | 69% | 63% |
+| Temporal LeJEPA | 33.9 | 17.3 | 39.8 | 20.5 | 77% | 76% |
+- Temporal lead grows under cross-camera-only evaluation (+6.5 → +9.3 R1) → genuine cross-camera gain
+- Temporal model carries the most camera information (probe 76%) and pays the largest same-camera penalty (+5.9 R1 when removed)
+- Interpretation: temporal prediction amplifies both identity and camera features (single-camera clips); camera info is the next target

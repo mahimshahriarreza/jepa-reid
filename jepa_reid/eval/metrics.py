@@ -19,12 +19,15 @@ def cosine_distance(query, gallery):
     return 1.0 - q @ g.T
 
 
-def evaluate(distmat, q_pids, g_pids, q_camids, g_camids, max_rank=20):
+def evaluate(distmat, q_pids, g_pids, q_camids, g_camids, max_rank=20, cross_camera_only=False):
     """Standard re-ID evaluation.
 
     For each query, sort the gallery from closest to farthest and check where
     the correct person appears. Gallery clips of the same person from the SAME
     camera as the query are skipped (matching within one camera is too easy).
+
+    cross_camera_only=True skips EVERY gallery clip from the query's camera (not just the same
+    person's), so a query can only be matched in other cameras: the purest re-ID test.
 
     Returns (cmc, mAP):
       cmc[k-1] = fraction of queries whose correct match is in the top k (Rank-k)
@@ -38,7 +41,10 @@ def evaluate(distmat, q_pids, g_pids, q_camids, g_camids, max_rank=20):
     all_cmc, all_ap = [], []
     for i in range(num_q):
         order = np.argsort(distmat[i])                     # gallery indices, closest first
-        keep = ~((g_pids[order] == q_pids[i]) & (g_camids[order] == q_camids[i]))
+        if cross_camera_only:
+            keep = g_camids[order] != q_camids[i]
+        else:
+            keep = ~((g_pids[order] == q_pids[i]) & (g_camids[order] == q_camids[i]))
         matches = (g_pids[order] == q_pids[i])[keep]       # True where the ranked clip is the right person
         if not matches.any():
             continue                                       # this person isn't in the gallery: can't be scored
