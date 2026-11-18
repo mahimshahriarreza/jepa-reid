@@ -51,3 +51,34 @@ One entry per run, including failed runs. Template:
 - **Interpretation:** LeJEPA's identity information was largely hidden under a camera offset (4.4× gain vs 1.3× for pixels),
   confirming training made fingerprints camera-heavy. Still below the normalised pixel floor (13.9%).
   Camera grouping persists, so the camera effect is not just a constant offset → address it during training (EXP-A/B).
+
+  ## EXP-006/007/008 – Augmentation ablation (split 0, 100 epochs, final epoch reported)
+- v2 (baseline rerun): identical to EXP-003 (8.7% @30, 2.7% @100) → training is reproducible with fixed seed
+- colour (channel gain ±0.2, grey 0.4): as is 6.7% / mAP 11.1%; normalised 9.3% / 19.2%; NN same cam 99%
+- colour + crops (local 0.25–0.5, centre 0.5): as is 10.7% / mAP 21.3%; normalised 14.0% / 24.4%; NN same cam 86%
+- **Interpretation:** colour alone did not reduce camera grouping; adding person-focused crops did, and removed the
+  late-training decline. First trained model that is person-organised without normalisation. Matches but does not
+  exceed the raw-pixel floor (14.0% normalised; mAP slightly higher). Crops-only run still needed to separate the effects.
+
+  ## EXP-009 – + background swap (p=0.8), split 0
+- Final (ep100): as is 10.7% / mAP 21.1%; normalised 14.0% / mAP 25.3%; NN same cam 75% (lowest of all, below pixels 82%)
+- Peak: normalised Rank-1 20.7% (ep40), mAP 31.1% (ep50); as-is Rank-1 15.3% (ep50) — best of all runs
+- **Interpretation:** background swap gives the highest peak and the weakest camera grouping, but every run
+  (all four augmentation settings) peaks at epochs 30–50 and declines while the loss keeps falling → overfitting
+  to 150 training people. Next: validation-based early stopping; then more data (MARS) or pretrained weights.
+
+  ## EXP-010 – LeJEPA baseline on MARS (ViT-Tiny, 30 epochs, full recipe, early stopping on 100 val people)
+- Recipe: colour (gain 0.2, grey 0.4) + crops (0.25–0.5, centre 0.5) + background swap 0.8; λ=0.05; 525 training people
+- Pixel floor (test): Rank-1 8.6% / mAP 3.8% (normalised 10.2% / 4.9%); NN same cam 72% (chance 19%)
+- FINAL (best validation mAP = epoch 22, scored on test): Rank-1 27.4% / mAP 12.8%; normalised 26.4% / 12.9%; NN same cam 76%
+- Test stable over the final epochs (26.6–27.4% Rank-1); validation peaked at epoch 22, flat afterwards; eff. rank 125; 2.6 h
+- **Interpretation:** 3.2× pixel Rank-1, 3.4× pixel mAP. No late-training decline, unlike iLIDS-VID → more people and cameras
+  removed the overfitting. Camera normalisation no longer helps (training fixes prevent a constant camera offset),
+  but same-camera nearest-neighbour grouping stays high (76% vs 19% chance).
+
+  ## EXP-011 – Temporal LeJEPA on MARS (4 past → 4 future cached frames, same encoder/SIGReg/λ/recipe/compute as EXP-010)
+- FINAL (best validation mAP = epoch 22, scored on test): Rank-1 33.9% / mAP 17.3% (vs LeJEPA 27.4% / 12.8%: +6.5 / +4.5 points)
+- Ahead of LeJEPA at every evaluation from epoch 10; final epoch 32.6% / 16.9% vs 26.7% / 12.8%; 2.5 h
+- Prediction error 0.039 vs copy-the-past 0.694 → the predictor models motion, not just identity
+- NN same camera 78% (LeJEPA 69%, chance 19%): stronger within-camera identity, cross-camera gap not solved
+- Caveats: one seed; uses tracklets ≥ 8 cached frames (~82%)
