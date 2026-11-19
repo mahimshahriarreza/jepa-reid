@@ -116,3 +116,17 @@ class ResidualVJEPAHead(nn.Module):
     def fingerprint(self, tokens):
         who, _ = self(tokens)
         return who.mean(dim=1)
+
+
+def head_from_checkpoint(ckpt, D, centre_regions=None):
+    """Rebuild a trained head from a best_val.pt saved by train_vjepa_supervised.py / train_vjepa_head.py.
+    The whitening buffers are restored from the checkpoint, so placeholder zeros are fine here."""
+    a = ckpt["args"]
+    k = a["white_dim"]
+    z, zw = torch.zeros(D), torch.zeros(D, k)
+    if a.get("head", "scratch") == "residual":
+        head = ResidualVJEPAHead(z, zw, z, zw, centre_regions, hidden=a["hidden"], mo_dim=a["mo_dim"])
+    else:
+        head = VJEPAHead(z, zw, hidden=a["hidden"], id_dim=a["id_dim"], mo_dim=a["mo_dim"])
+    head.load_state_dict(ckpt["head"])
+    return head

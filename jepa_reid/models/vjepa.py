@@ -49,17 +49,28 @@ def load_vjepa(size, device):
     return encoder.to(device).eval()
 
 
-@torch.no_grad()
-def region_tokens(encoder, clips):
-    """clips: normalised float [B, 3, T=16, 256, 128] -> region tokens float16 [B, 8 slots, 8 regions, D]."""
-    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-        tok = encoder(clips)
-    if isinstance(tok, (list, tuple)):
-        tok = tok[-1]
+def pool_regions(tok):
+    """Encoder output tokens [B, 1024, D] -> region tokens [B, 8 slots, 12 regions, D] (float32, differentiable)."""
     B, N, D = tok.shape
     t, h, w = TOKEN_GRID
     if N != t * h * w:
         raise RuntimeError(f"expected {t * h * w} tokens per clip, got {N} -- check the clip size")
     rows = tok.float().view(B, t, REGION_ROWS, h // REGION_ROWS, w, D).mean(dim=3)   # [B, t, 4, w, D]
     cols = [rows[:, :, :, a:b].mean(dim=3) for a, b in REGION_COLS]                    # 3 x [B, t, 4, D]
-    return torch.stack(cols, dim=3).reshape(B, t, N_REGIONS, D).half()                 # row-major: row * 3 + col
+    return torch.stack(cols, dim=3).reshape(B, t, N_REGIONS, D)                        # row-major: row * 3 + col
+
+
+def encode_regions(encoder, clips):
+    """clips: normalised float [B, 3, T=16, 256, 128] -> region tokens float32 [B, 8, 12, D].
+    Gradients flow into any encoder parameters that have requires_grad=True (used for fine-tuning)."""
+    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+        tok = encoder(clips)
+    if isinstance(tok, (list, tuple)):
+        tok = tok[-1]
+    return pool_regions(tok)
+
+
+@torch.no_grad()
+def region_tokens(encoder, clips):
+    """Frozen encoder: clips [B, 3, 16, 256, 128] -> region tokens float16 [B, 8 slots, 12 regions, D]."""
+    return encode_regions(encoder, clips).half()
