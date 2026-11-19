@@ -113,3 +113,11 @@ One entry per run, including failed runs. Template:
 - vs control: cross-camera R1 +1.4, mAP +1.0 — first method to improve cross-camera identity rather than only remove camera info
 - Stable through epoch 10; InfoNCE 0.24 → 0.09 (confident pairs are easy)
 - Across EXP-013/013b/014, all fine-tuning variants end within ~1.5 points → the ViT-Tiny encoder is the bottleneck
+
+## EXP-015 – Frozen V-JEPA 2.1 ViT-B (87M), no MARS training; 16-frame clips at 256x128
+- All tokens averaged, raw: R1 4.3% / mAP 1.8% (below raw pixels); camera probe 97%, NN same cam 86%
+- Centre tokens + PCA whitening fitted on training tracklets: R1 29.1% / mAP 16.2%; cross-cam R1 39.3% / mAP 21.0%; probe 92%
+  (test-fitted: 29.5 / 16.4 / 41.0 / 21.9 — nearly identical)
+- Interpretation: strong identity information is present but hidden behind scene/camera directions;
+  readout + normalisation matter as much as the model. Cross-camera ≈ Temporal LeJEPA (39.8%) with zero training,
+  but camera penalty ~10 R1 points.

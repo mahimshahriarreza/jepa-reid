@@ -26,6 +26,7 @@ from jepa_reid.eval.camera_probe import camera_probe
 from jepa_reid.eval.mars_eval import camera_grouping, fingerprints
 from jepa_reid.models import vit_small, vit_tiny
 from jepa_reid.models.lejepa import LeJEPA
+from jepa_reid.models.split_lejepa import SplitTemporalLeJEPA
 from jepa_reid.models.temporal_lejepa import TemporalLeJEPA
 
 
@@ -37,6 +38,14 @@ def load_encoder(path, device):
     ckpt = torch.load(path, map_location=device)
     a = ckpt["args"]
     enc = vit_tiny() if a["model"] == "tiny" else vit_small()
+    if a.get("split"):  # Split Temporal LeJEPA: identity head or encoder, by checkpoint name
+        model = SplitTemporalLeJEPA(enc, a["n_ctx"], a["n_tgt"], a.get("id_dim", 128), a.get("mo_dim", 64),
+                                    pred_depth=a.get("pred_depth", 2))
+        model.load_state_dict(ckpt["model"])
+        model = model.to(device).eval()
+        use_id = "encoder" not in Path(path).name
+        fn = model.identity_fingerprint if use_id else model.encoder
+        return fn, f"Split ({Path(path).parent.name}, {'identity' if use_id else 'encoder'}, epoch {ckpt['epoch']})"
     if "n_ctx" in a:  # Temporal LeJEPA checkpoint
         model, kind = TemporalLeJEPA(enc, a["n_ctx"], a["n_tgt"], pred_depth=a.get("pred_depth", 2)), "Temporal LeJEPA"
     else:
