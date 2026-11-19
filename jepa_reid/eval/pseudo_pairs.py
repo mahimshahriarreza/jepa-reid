@@ -44,3 +44,29 @@ def chance_precision(pids, cams, n=200000, seed=0):
     a, b = rng.integers(0, len(pids), n), rng.integers(0, len(pids), n)
     ok = cams[a] != cams[b]
     return float((pids[a][ok] == pids[b][ok]).mean())
+
+
+def cross_camera_pairs_with_margin(feats, cams):
+    """Like cross_camera_mutual_nn, but also returns each pair's MARGIN: how much better the match
+    is than the second-best other-camera candidate, taken as the smaller of the two sides.
+    A large margin = an unambiguous match; a small one = a look-alike was nearly as close.
+    Returns (pairs [P, 2] with i < j, similarity [P], margin [P])."""
+    f = feats.astype(np.float32)
+    f = f / (np.linalg.norm(f, axis=1, keepdims=True) + 1e-12)
+    n = len(f)
+    nn = np.empty(n, dtype=np.int64)
+    best = np.empty(n, dtype=np.float32)
+    second = np.empty(n, dtype=np.float32)
+    for i in range(0, n, 2048):
+        sim = f[i:i + 2048] @ f.T
+        sim[cams[i:i + 2048, None] == cams[None, :]] = -np.inf          # only other cameras
+        top2 = np.argpartition(-sim, 1, axis=1)[:, :2]
+        s2 = np.take_along_axis(sim, top2, axis=1)
+        order = np.argsort(-s2, axis=1)
+        top2, s2 = np.take_along_axis(top2, order, axis=1), np.take_along_axis(s2, order, axis=1)
+        nn[i:i + 2048], best[i:i + 2048], second[i:i + 2048] = top2[:, 0], s2[:, 0], s2[:, 1]
+    i = np.arange(n)
+    mutual = (nn[nn] == i) & (i < nn)
+    a, b = i[mutual], nn[mutual]
+    margin = np.minimum(best[a] - second[a], best[b] - second[b])
+    return np.stack([a, b], axis=1), best[a], margin

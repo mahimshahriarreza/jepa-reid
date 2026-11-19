@@ -100,3 +100,16 @@ One entry per run, including failed runs. Template:
 - Validation peaks at epoch 2, then declines (mAP 32.1% → 26.6%); pair agreement → 0.01 (fixed pairs memorised)
 - **Interpretation:** pairs reduce camera information and the same-camera penalty (7.1 → 4.0 R1 points) but don't
   improve cross-camera-only matching: confident pairs only cover already-matched identities. Next: all mutual pairs.
+
+  ## EXP-013b – Pseudo-pairs, all mutual pairs (pull-together only)
+- Pairs: 1000 → 1182 over re-mining, 449 → 494 people, precision 76% → 70% (drifting down)
+- FINAL (epoch 2): R1 36.0 / mAP 18.1 — same peak as top-50% (36.1 / 18.2); far more stable later (ep10 35.1 vs 30.9)
+- Pair ranking check (Temporal LeJEPA, camnorm, top 75%): similarity 85% correct / 370 people; margin 78% / 407
+  → margin helps noisy features (pixels), not strong ones; use similarity for EXP-014
+
+  ## EXP-014 – Cross-camera contrastive (InfoNCE, same-camera-pair negatives, τ=0.1, weight 0.1; top-75% pairs by similarity)
+- Pairs: 750 → 779, 370 people, precision 85% → 90% (improves across re-mining, unlike pull-together)
+- FINAL (epoch 3): standard R1 36.0 / mAP 18.9; cross-camera-only R1 41.2 / mAP 21.9; probe 72%; NN same cam 74%
+- vs control: cross-camera R1 +1.4, mAP +1.0 — first method to improve cross-camera identity rather than only remove camera info
+- Stable through epoch 10; InfoNCE 0.24 → 0.09 (confident pairs are easy)
+- Across EXP-013/013b/014, all fine-tuning variants end within ~1.5 points → the ViT-Tiny encoder is the bottleneck

@@ -19,7 +19,8 @@ import torch.nn.functional as F
 from jepa_reid.data.gpu_augment import to_model_input
 from jepa_reid.data.mars import load_cache, load_split
 from jepa_reid.eval import camera_normalise
-from jepa_reid.eval.pseudo_pairs import chance_precision, cross_camera_mutual_nn, grade_pairs
+from jepa_reid.eval.pseudo_pairs import (chance_precision, cross_camera_mutual_nn, cross_camera_pairs_with_margin,
+                                         grade_pairs)
 
 
 def pixels(x):
@@ -82,8 +83,12 @@ def main():
         for label, f in (("as is", raw), ("camera-normalised", camera_normalise(raw, cams))):
             pairs, sims = cross_camera_mutual_nn(f, cams)
             print(f"  [{label}] {len(pairs)} cross-camera mutual-nearest-neighbour pairs")
-            for g in grade_pairs(pairs, sims, pids):
-                print(f"    most confident {g['fraction']:.0%}: {g['pairs']:5d} pairs, "
+            for g in grade_pairs(pairs, sims, pids, fractions=(1.0, 0.75, 0.5, 0.25)):
+                print(f"    by similarity, top {g['fraction']:.0%}: {g['pairs']:5d} pairs, "
+                      f"{g['precision']:.0%} correct, covering {g['people']} people")
+            pairs_m, _, margins = cross_camera_pairs_with_margin(f, cams)
+            for g in grade_pairs(pairs_m, margins, pids, fractions=(0.75, 0.5, 0.25)):
+                print(f"    by margin,     top {g['fraction']:.0%}: {g['pairs']:5d} pairs, "
                       f"{g['precision']:.0%} correct, covering {g['people']} people")
 
 
