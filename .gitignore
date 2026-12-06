@@ -20,3 +20,13 @@ runs/
 .env
 .vscode/
 Thumbs.db
+
+# Website: unencrypted export and builds (MARS images must not be pushed); the site has its own repo
+site_data/
+site_dist/
+jepa-reid-site/
+
+# Never commit: browser cookie exports (YouTube login for download_luperson.py), exported models, encrypted builds
+cookies*.txt
+*.onnx
+*.enc

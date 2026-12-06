@@ -9,8 +9,15 @@ Checkpoints: last.pt, best_val.pt (best validation mAP, as is), best_val_camnorm
 (best validation mAP, camera-normalised). At the end, both "best" checkpoints are scored on
 test: those are the honest final results (chosen without looking at test).
 
+Optional --web <cache[,cache]>: also train on unlabelled person CUT-OUTS (web, MEVID, ...), exactly as
+train_temporal_mars.py does: cut-out pictures replace part of each step's MARS pictures (capped by --web-max-frac),
+so steps, pictures per step and epochs stay the same; the blurriest pieces are skipped (--min-sharp). With
+--recipe v2 the colour recipe, the strong erasing (on the big views, like the temporal model's past frames) and the
+varied cut-out outline/fill are the same as Temporal LeJEPA's v2, so the two objectives see identical data.
+
 Run from the project root (jepa-reid):
     python scripts/train_mars.py --name mars_lejepa_tiny
+    python scripts/train_mars.py --name mars_lejepa_tiny_mevid_v2 --web web_cutouts,web_mevid --recipe v2 --web-max-frac 0.34
 """
 
 import argparse
@@ -21,10 +28,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import sys
+
 import numpy as np
 import torch
 
-from jepa_reid.data.gpu_augment import make_views
+from jepa_reid.data.gpu_augment import augment_once, make_views
 from jepa_reid.data.mars import load_cache, load_split, train_frame_rows
 from jepa_reid.eval.features import effective_rank
 from jepa_reid.eval.mars_eval import describe, fingerprints, score
@@ -55,6 +64,10 @@ def get_args():
     p.add_argument("--centre", type=float, default=0.5)
     p.add_argument("--bg-swap-p", type=float, default=0.8)
     p.add_argument("--max-steps", type=int, default=0, help="stop each epoch after this many steps (0 = full); for quick tests")
+    p.add_argument("--web", default="", help="unlabelled cut-out cache(s) in <root>/cache_hr, comma-separated")
+    p.add_argument("--web-max-frac", type=float, default=0.5, help="at most this share of each step's pictures are cut-outs")
+    p.add_argument("--min-sharp", type=float, default=18.0, help="skip cut-out pieces blurrier than this")
+    p.add_argument("--recipe", default="v1", choices=["v1", "v2"], help="v2: same colour/erasing/cut-out recipe as Temporal LeJEPA v2")
     return p.parse_args()
 
 
@@ -90,11 +103,30 @@ def main():
     print(f"{len(rows)} training frames ({len(split['train_pids'])} people), {steps} steps/epoch; "
           f"validation {len(val['pid'])} tracklets, test {len(test['pid'])} tracklets")
 
+    # ---- optional unlabelled cut-outs (same caches, filter and share rule as train_temporal_mars.py)
+    web, web_rows, n_web = None, None, 0
+    if args.web:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from train_temporal_mars import load_web
+        web, per_cache = load_web(args.root, args.web)
+        ok = web["sharp"] >= args.min_sharp
+        web_rows = np.concatenate([np.arange(s, s + n) for s, n in zip(web["start"][ok], web["length"][ok])])
+        prop = args.batch * len(web_rows) / (len(web_rows) + len(rows))
+        n_web = int(round(min(prop, args.batch * args.web_max_frac)))
+        print(f"Cut-outs (no labels) from {args.web} ({' + '.join(map(str, per_cache))} pieces): {ok.sum()} pieces after "
+              f"the blur filter, {len(web_rows)} pictures -> {n_web} of the {args.batch} pictures per step are cut-outs "
+              f"(by amount of data it would be {prop:.0f}; cap {args.web_max_frac:.0%}), {args.batch - n_web} MARS")
+    n_mars = args.batch - n_web
+
     def load_batch(idx):
         idx = np.sort(idx)  # reading in file order is faster
         f = torch.from_numpy(train["frames"][idx]).pin_memory()
         m = torch.from_numpy(train["masks"][idx]).pin_memory() if use_masks else None
-        return f, m
+        if not n_web:
+            return f, m, None, None
+        w = np.sort(rng.choice(web_rows, n_web))
+        return f, m, torch.from_numpy(np.asarray(web["frames"][w])).pin_memory(), \
+            torch.from_numpy(np.asarray(web["masks"][w])).pin_memory()
 
     # ---- model
     encoder = (vit_tiny() if args.model == "tiny" else vit_small()).to(device)
@@ -133,22 +165,54 @@ def main():
     do_eval(0, row)
     log.writerow(row)
 
+    v2 = args.recipe == "v2"
+    if v2:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from train_temporal_mars import random_erase
+        print("Recipe v2: no brightness/contrast/saturation jitter, greyscale 5%, strong erasing on the big views, "
+              "varied cut-out outline and fill")
+    if n_web:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from train_temporal_mars import web_cutout_small, web_cutout_v2
+        cut = web_cutout_v2 if v2 else web_cutout_small
+
+    def views_v2(x_u8, m_u8, bg_swap):
+        """Same views as make_views, built from augment_once so the v2 colour recipe matches Temporal LeJEPA v2."""
+        vs = []
+        for i in range(args.n_global + args.n_local):
+            scale = (0.3, 1.0) if i < args.n_global else tuple(args.local_scale)
+            v = augment_once(x_u8, scale, m_u8, bg_swap_p=bg_swap, grey_p=0.05, channel_gain=args.channel_gain,
+                             centre=args.centre, jitter_strength=0.0)
+            if i < args.n_global:
+                v = random_erase(v)                       # like the temporal model's past (big) frames
+            vs.append(v)
+        return torch.stack(vs)
+
+    def views_v1(x_u8, m_u8, bg_swap):
+        return make_views(x_u8, args.n_global, args.n_local, local_scale=tuple(args.local_scale), centre=args.centre,
+                          grey_p=args.grey_p, channel_gain=args.channel_gain, masks_u8=m_u8, bg_swap_p=bg_swap)
+
+    make = views_v2 if v2 else views_v1
     start = time.time()
     prefetch = ThreadPoolExecutor(max_workers=1)  # loads the next batch while the GPU works
     for epoch in range(1, args.epochs + 1):
-        order = rng.permutation(len(rows))
-        nxt = prefetch.submit(load_batch, rows[order[:args.batch]])
+        if n_web:                                     # MARS pictures drawn at random each step, like the temporal script
+            batches = [rng.choice(rows, n_mars) for _ in range(steps)]
+        else:
+            order = rng.permutation(len(rows))
+            batches = [rows[order[k * args.batch:(k + 1) * args.batch]] for k in range(steps)]
+        nxt = prefetch.submit(load_batch, batches[0])
         sums = torch.zeros(3, device=device)
         for step in range(steps):
-            f_cpu, m_cpu = nxt.result()
+            f_cpu, m_cpu, wf_cpu, wm_cpu = nxt.result()
             if step + 1 < steps:
-                nxt = prefetch.submit(load_batch, rows[order[(step + 1) * args.batch:(step + 2) * args.batch]])
+                nxt = prefetch.submit(load_batch, batches[step + 1])
             frames = f_cpu.to(device, non_blocking=True)
             masks = m_cpu.to(device, non_blocking=True) if use_masks else None
-            views = make_views(frames, args.n_global, args.n_local,
-                               local_scale=tuple(args.local_scale), centre=args.centre,
-                               grey_p=args.grey_p, channel_gain=args.channel_gain,
-                               masks_u8=masks, bg_swap_p=args.bg_swap_p)
+            views = make(frames, masks, args.bg_swap_p if use_masks else 0.0)
+            if n_web:                                 # cut-outs: no background to swap
+                wf = cut(wf_cpu.to(device, non_blocking=True), wm_cpu.to(device, non_blocking=True))
+                views = torch.cat([views, make(wf, None, 0.0)], dim=1)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 _, z = model(views)
             loss, inv, reg = lejepa_loss(z, args.n_global, sigreg, args.lam)

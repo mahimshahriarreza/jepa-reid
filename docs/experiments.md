@@ -121,3 +121,148 @@ One entry per run, including failed runs. Template:
 - Interpretation: strong identity information is present but hidden behind scene/camera directions;
   readout + normalisation matter as much as the model. Cross-camera ≈ Temporal LeJEPA (39.8%) with zero training,
   but camera penalty ~10 R1 points.
+## EXP-016 – Split Temporal LeJEPA (identity part vs motion part of the fingerprint)
+- **Date:** 2026-11-19
+- **Question:** if the fingerprint is split into "who" and "how they move", is the "who" half a better re-ID feature?
+- **Result:** identity half R1 30.6% / mAP 15.5% vs the whole encoder 33.9% / 17.3% (validation picked epoch 1)
+- **Interpretation:** no label tells the split which half is "who", so it doesn't separate identity; dropped
+
+## EXP-017 – Label-free heads on frozen V-JEPA 2.1 ViT-B ("who vs how" head)
+- **Date:** 2026-11-19
+- **Result:** head trained from scratch (017a) fell to R1 16.4% / mAP 8.4% vs the fixed readout's 27.3% / 15.3%;
+  residual head never beat the readout (best = epoch 0)
+- **Interpretation:** without labels nothing tells a head which directions are identity; it keeps the easy, camera-heavy ones
+
+## EXP-018 – Supervised head on frozen V-JEPA ViT-B (ID + triplet), 3 seeds; re-ranking
+- **Date:** 2026-11-19
+- **Result:** labels only R1 54.0 ± 1.0 / mAP 38.5 ± 0.5; labels + future prediction 54.4 ± 0.5 / 38.6 ± 0.4 (neutral);
+  camera probe 70–81%. k-reciprocal re-ranking: 59.0 / 51.7
+- **Interpretation:** identity was inside V-JEPA all along; one minute of labelled training took it from 27% to 54%
+
+## EXP-019 – Same supervised head on frozen V-JEPA ViT-L (300M), 3 seeds
+- **Date:** 2026-11-19
+- **Result:** frozen readout only 16.4 / 9.7 (worse than ViT-B); labels only 57.1 / 42.1; labels + future prediction 54.3 / 40.6 (hurts)
+- **Interpretation:** the bigger model holds more scene detail: worse without labels, better with them (+3 R1)
+
+## EXP-020 – Fine-tune the last 4 blocks of V-JEPA ViT-B (128x64 cache, P8)
+- **Date:** 2026-11-20
+- **Result:** val mAP 76.2; test R1 68.3 / mAP 53.8; re-ranked 71.8 / 67.9; camera probe 62%
+- **Interpretation:** letting features adapt (+14 R1) beats a 3x bigger frozen model (ViT-L 57.1)
+
+## EXP-021 – Our Temporal LeJEPA (ViT-Tiny) with the same supervised training, vs random start
+- **Date:** 2026-11-20
+- **Result:** pretrained: val 68.6, test 57.0 / 42.9; random start: val 62.3, test 52.6 / 38.4
+- **Interpretation:** label-free pretraining is worth ~6 validation points; gap to V-JEPA ~11 R1
+
+## EXP-022 – Full-resolution cache (native 256x128 instead of 128x64), 4 blocks
+- **Date:** 2026-11-23
+- **Result:** val 76.4 (vs 76.2); test 68.9 / 54.6; with 2 clips + mirror 70.1 / 56.3, re-ranked 74.3 / 69.9
+- **Interpretation:** only +0.6: resolution was not the bottleneck; kept (no cost). Test-time extras worth +1 to 1.5
+
+## EXP-023 – 8 blocks + random erasing (p=0.5); 12 blocks
+- **Date:** 2026-11-23
+- **Result:** 8 blocks: val 83.6, test 76.8 / 65.9, extras 78.2 / 67.4, re-ranked 81.1 / 79.0.
+  12 blocks: val 83.3, test 77.0 / 65.6 (no gain)
+- **Interpretation:** biggest single jump (+8 points); erasing forces several body parts to be used
+
+## EXP-024 – Camera-adversarial loss (gradient reversal, weight 0.3)
+- **Date:** 2026-11-23
+- **Result:** val 84.2 (vs 83.6); test 77.8 / 66.4; extras + re-ranked 80.0 / 79.1; camera probe 58% → 49%
+- **Interpretation:** small but consistent gain, camera information clearly reduced
+
+## EXP-025 – Final recipe retrained on all 625 people (val people included, last epoch)
+- **Date:** 2026-11-23
+- **Result:** test 79.4 / 68.9; extras 80.5 / 70.3; extras + re-ranked 81.1 / 80.0; camera probe 43% (lowest so far)
+
+## EXP-026 – Rematch: ViT-Tiny with the same tricks (erasing + camera loss), pretrained vs random start
+- **Date:** 2026-11-23
+- **Result (525):** Temporal LeJEPA val 69.5, test 60.0 / 45.2; random val 64.8, test 54.1 / 40.2.
+  **625:** Temporal 62.3 / 48.2, extras + re-ranked 64.0 / 57.7 (probe 44%); random 55.5 / 41.7, extras + re-ranked 58.6 / 52.6
+- **Interpretation:** the tricks help our model too (+3 R1); pretraining keeps a ~5-point lead
+
+## EXP-027 – + 300 iLIDS-VID people as extra labelled training data (625 + iLIDS)
+- **Date:** 2026-11-24
+- **Result:** test 78.4 / 67.7 (vs 79.4 / 68.9); extras + re-ranked 81.8 / 79.3 (vs 81.1 / 80.0)
+- **Interpretation:** ~1 point worse: different world (an airport), and the camera loss hid the dataset instead of the camera
+
+## EXP-028 – Temporal LeJEPA adaptation of V-JEPA (future prediction, no labels) before fine-tuning
+- **Date:** 2026-11-24
+- **Result:** re-ID readout fell from 45.4 to 31.6 R1 over 10 epochs (mAP 14.3)
+- **Interpretation:** V-JEPA learned to make fingerprints barely change over time, so the future became trivial to predict; abandoned
+
+## EXP-029 – 32 people per step instead of 8 (gradient checkpointing)
+- **Date:** 2026-11-24
+- **Why:** 98% of triplets were already solved halfway through training with P8
+- **Result (525):** val 86.2 (vs 84.2); test 80.1 / 68.8; extras + re-ranked 82.0 / 80.8.
+  **625 (final ViT-B):** test 80.9 / 70.7; extras 81.6 / 71.9; extras + re-ranked **83.9 / 81.9**; probe 45%
+- **Interpretation:** harder examples stay in the batch for longer; best late gain
+
+## EXP-030 – Ensembles (averaged fingerprints)
+- **Date:** 2026-11-24
+- **Result:** 3 models (ft8, ft12, ft8+cam): extras 78.6 / 68.3, re-ranked 81.1 / 79.6; 4 models: 80.2 / 70.1, 82.4 / 81.1;
+  3 P32-era models: extras 82.0 / 73.1, re-ranked 83.8 / 82.7
+- **Interpretation:** a little more mAP, no better Rank-1, for 3x the cost; the single model stays the headline
+
+## EXP-031 – V-JEPA pretraining on person cut-outs, version 1 (web videos: 80 Pexels clips + MOT17 + MOT20; 2,999 pieces, 119,156 crops)
+- **Date:** 2026-11-27
+- **Result:** readout fell from 45.4 / 26.4 to 25.1 / 13.3; after fine-tuning (P32, 525) val 86.0 vs 86.2, test 79.9 / 69.5, extras + re-ranked 82.8 / 81.6
+- **Interpretation:** on a flat grey background the outline gives the answer away: a silhouette shortcut
+
+## EXP-032 – Temporal LeJEPA + web cut-outs v1 (ViT-Tiny), then labels
+- **Date:** 2026-11-28
+- **Result:** pretraining val 29.4 (test 31.5 / 16.5). With labels (525): val 71.8 vs 69.5, test 62.8 / 48.6; P64: val 72.7.
+  625: test 63.7 / 50.5, extras + re-ranked 65.9 / 59.8
+- **Interpretation:** cut-outs help our small model (+2.3 val) even with the shortcut
+
+## EXP-033 – V-JEPA cut-out pretraining v2 (shortcut closed: two views, same colours, 4 body-part targets, frozen teacher, messy outlines, 40–75% hidden, silhouette adversary)
+- **Date:** 2026-11-28
+- **Result:** readout up instead of down: 47.2 / 28.0. After fine-tuning (P32, 525): val 86.3 vs 86.2 (tie), test 78.3 / 68.5, extras + re-ranked 81.8 / 80.6
+- **Interpretation:** fixed the shortcut, but V-JEPA had already seen millions of videos; a few thousand cut-outs add nothing
+
+## EXP-034 – Temporal LeJEPA + web cut-outs v2 recipe, then labels
+- **Date:** 2026-11-28
+- **Result:** pretraining val 39.7 (test 29.6 / 18.5, camera-normalised 33.3 / 22.1). Labels (525): P64 val 73.5; **P32 val 74.3**, test 64.1 / 51.2.
+  **625 (final Tiny model):** test 65.5 / 53.5; extras 66.0 / 53.8; extras + re-ranked **67.9 / 63.0**; probe 47%
+- **Interpretation:** +4.8 val over MARS-only pretraining; our best small model
+
+## EXP-035 – + LUPerson street-walking videos (100 videos from 100 cities, 300 one-minute pieces → 2,404 pieces, 86,667 crops)
+- **Date:** 2026-12-04
+- **Result:** web clips capped at ½ of each step: val 73.4, test 63.6 / 51.5; capped at ⅓ (as v2): val 74.4, test 63.5 / 50.9 (vs 74.3)
+- **Interpretation:** no gain: walking-camera footage keeps people in view briefly, only ~1.8x more people than our pool
+
+## EXP-036 – Single-frame LeJEPA (MARS only) + the same label training, the missing ablation
+- **Date:** 2026-12-04
+- **Change vs EXP-026:** pretraining task only (same 30 epochs, steps and 768 images per step)
+- **Result:** val 74.9 vs temporal 69.5; test 64.8 / 50.6 vs 60.0 / 45.2; extras + re-ranked 66.8 / 61.3
+- **Interpretation:** overturned "temporal is better": temporal looks better before labels (31.4 vs 27.7 val) but adapts worse after them;
+  single-frame crop agreement is closer to the re-ID problem
+
+## EXP-037 – + MEVID surveillance footage (labels unused; 9,085 pieces, 431,106 crops), two seeds each vs web v2
+- **Date:** 2026-12-05
+- **Result:** pretraining val 38.5. Labels (525): MEVID seed 0 val 74.4, test 63.0 / 51.4; seed 1 val 75.8, test 64.9 / 53.0.
+  Web v2 repeat (seed 1): val 74.3, test 62.2 / 49.4 (seed 0: 64.1 / 51.2). Averages: MEVID 75.1 vs 74.3 val, 64.0 / 52.2 vs 63.2 / 50.3 test
+- **Interpretation:** MEVID ahead in every matched pair, but seed-to-seed spread is up to 2 test points (camera probe 48% vs 62% for the same recipe)
+
+## EXP-038 – Triplet loss on per-camera-centred fingerprints (--triplet-center cam)
+- **Date:** 2026-12-05
+- **Why:** in some runs the triplet loss sat at 0.300 (the margin) for many epochs; it woke when the camera loss ramped up (epoch 17 / 43)
+- **Result:** triplet works from epoch 1, but val drops: web v2 72.9 (vs 74.3), MEVID 74.8 (vs 75.1 avg)
+- **Interpretation:** the stall was a symptom of pretrained camera offsets, not the problem; dropped
+
+## EXP-039 – MEVID model retrained on all 625 people (seed 1, epoch 52)
+- **Date:** 2026-12-05
+- **Result:** test 65.3 / 53.7; extras 65.2 / 53.8; extras + re-ranked 66.8 / 63.7 (vs web v2 65.5 / 53.5 and 67.9 / 63.0)
+- **Interpretation:** a tie on test, within seed noise; MEVID left out of the website as a marginal result
+
+## EXP-040 – Single-frame LeJEPA + web cut-outs v2 + MEVID (⅓ of each step), then labels
+- **Date:** 2026-12-06
+- **Result:** pretraining val 38.9. Labels (525): best val 76.6 at epoch 14 (a one-off peak; 74–75 afterwards); test 63.3 / 50.7; extras + re-ranked 62.1 / 58.1
+- **Interpretation:** no test gain over single-frame on MARS only (64.8 / 50.6); extra unlabelled data helped temporal, not single-frame.
+  Likely limits: the labelled data and the 5.5M model, not the amount of unlabelled footage
+
+## EXP-041 – V-JEPA 2.1 ViT-L (300M) with the full final recipe, one run
+- **Date:** 2026-12-06
+- **Config:** identical to EXP-029's final ViT-B (last 8 of 24 blocks, 256x128, erasing 0.5, camera loss 0.3, P32 K4, all 625 people, 35 epochs,
+  gradient checkpointing), head from vjepa_L_sup_only; 12.3 GB peak, 195 min
+- **Result:** test 83.2 / 75.0 (ViT-B 80.9 / 70.7); 2 clips + mirror 83.2 / 76.0 (81.6 / 71.9); re-ranked **84.5 / 83.8** (83.9 / 81.9); probe 44%
+- **Interpretation:** +4 mAP before re-ranking, twice the seed noise: once both are fine-tuned, the bigger model wins. Best model of the project

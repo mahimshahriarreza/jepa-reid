@@ -10,8 +10,27 @@ Clips: 8 consecutive cached frames (the cache keeps every 2nd frame, so ~16 real
 4 past ("context", big crops) -> 4 future ("target", small crops). Every frame gets its own
 random background, crop, flip and colours, so only the person carries over from past to future.
 
+Optional --web <cache>: also train on unlabelled web person CUT-OUTS (scripts/build_web_cutouts.py), still with
+no labels. Web clips replace part of each step's MARS clips (in proportion to how much data each has), so steps,
+images per step and epochs stay exactly as before: any change comes from the data, not from more training. Web
+clips are cut-outs (person on flat neutral grey, no background swap); MARS clips keep their usual recipe.
+
+--recipe v2 (lessons from the V-JEPA cut-out work and LUPerson, Fu et al. CVPR 2021):
+  * keep clothing colour: no brightness/contrast/saturation jitter, greyscale only 5% (was 40%); the white-balance
+    style channel gain stays (it mimics camera tint without turning one clothing colour into another)
+  * strong random erasing on the PAST frames only (50% of frames, 2-60% of the image), like LUPerson's pretraining
+  * web cut-outs: each frame's outline is grown/shrunk a little and the empty area is filled with grey, a random flat
+    colour or smooth noise, so "web clip on flat grey" and the exact outline stop being easy clues
+
 Run from the project root (jepa-reid):
     python scripts/train_temporal_mars.py --name mars_temporal_tiny
+    python scripts/train_temporal_mars.py --name mars_temporal_tiny_web --web web_cutouts
+    python scripts/train_temporal_mars.py --name mars_temporal_tiny_web_v2 --web web_cutouts --recipe v2
+    python scripts/train_temporal_mars.py --name mars_temporal_tiny_lup_v2 --web web_cutouts,web_lup --recipe v2
+
+Several cut-out caches can be given at once (comma-separated); they are used as one pool. With a big pool, the
+share of web clips per step is capped (--web-max-frac, default half), so MARS -- the data we are tested on -- still
+makes up at least half of every step.
 """
 
 import argparse
@@ -24,9 +43,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from jepa_reid.data.gpu_augment import augment_once
-from jepa_reid.data.mars import load_cache, load_split, train_frame_rows
+from jepa_reid.data.ilidsvid import MEAN
+from jepa_reid.data.mars import CombinedRows, load_cache, load_split, train_frame_rows
 from jepa_reid.eval.features import effective_rank
 from jepa_reid.eval.mars_eval import describe, fingerprints, score
 from jepa_reid.losses import SIGReg
@@ -60,7 +81,27 @@ def get_args():
     p.add_argument("--baseline-batch", type=int, default=128,
                    help="frames per step in train_mars.py; used to give both models the same steps per epoch")
     p.add_argument("--max-steps", type=int, default=0, help="stop each epoch after this many steps (quick tests)")
+    p.add_argument("--web", default="", help="unlabelled web cut-out cache(s) in <root>/cache_hr, comma-separated "
+                                             "(e.g. web_cutouts or web_cutouts,web_lup)")
+    p.add_argument("--web-max-frac", type=float, default=0.5,
+                   help="at most this share of each step's clips are web clips (the rest stay MARS)")
+    p.add_argument("--min-sharp", type=float, default=18.0, help="skip web pieces blurrier than this")
+    p.add_argument("--recipe", default="v1", choices=["v1", "v2"], help="v2: keep colour, strong erasing, varied cut-out fill")
     return p.parse_args()
+
+
+def load_web(root, names):
+    """One or more cut-out caches as one: frames/masks are chained row arrays, starts are shifted."""
+    caches = [load_cache(root, n.strip(), "cache_hr") for n in names.split(",") if n.strip()]
+    web = dict(caches[0])
+    for c in caches[1:]:
+        off = len(web["frames"])
+        web["start"] = np.r_[web["start"], c["start"] + off]
+        for k in ("length", "sharp"):
+            web[k] = np.r_[web[k], c[k]]
+        web["frames"] = CombinedRows(web["frames"], c["frames"])
+        web["masks"] = CombinedRows(web["masks"], c["masks"])
+    return web, [len(c["start"]) for c in caches]
 
 
 def clip_starts(cache, pids, window):
@@ -68,6 +109,46 @@ def clip_starts(cache, pids, window):
     keep = np.isin(cache["pid"], pids) & (cache["length"] >= window)
     return np.concatenate([np.arange(s, s + n - window + 1)
                            for s, n in zip(cache["start"][keep], cache["length"][keep])])
+
+
+def web_cutout_small(frames_u8, masks_u8):
+    """Web frames [N, 3, 256, 128] + masks [N, 1, 128, 64] (uint8, on GPU) -> 128x64 cut-outs on flat grey, uint8."""
+    x = F.interpolate(frames_u8.float() / 255.0, size=masks_u8.shape[-2:], mode="area")
+    m = masks_u8.float() / 255.0
+    grey = torch.tensor(MEAN, device=x.device).view(1, 3, 1, 1)
+    return ((x * m + grey * (1 - m)) * 255).round().to(torch.uint8)
+
+
+def web_cutout_v2(frames_u8, masks_u8, max_edge=2):
+    """Web frames [N, 3, 256, 128] + masks [N, 1, 128, 64] -> 128x64 cut-outs, per frame: outline grown/shrunk by up
+    to max_edge pixels, empty area filled with grey (40%), a random flat colour (30%) or smooth noise (30%). uint8."""
+    x = F.interpolate(frames_u8.float() / 255.0, size=masks_u8.shape[-2:], mode="area")
+    m = masks_u8.float() / 255.0
+    N, dev = len(x), x.device
+    k = torch.randint(-max_edge, max_edge + 1, (N,), device=dev)
+    grown = F.max_pool2d(m, 2 * max_edge + 1, stride=1, padding=max_edge)
+    shrunk = -F.max_pool2d(-m, 2 * max_edge + 1, stride=1, padding=max_edge)
+    m = torch.where((k > 0).view(N, 1, 1, 1), grown, torch.where((k < 0).view(N, 1, 1, 1), shrunk, m))
+    grey = torch.tensor(MEAN, device=dev).view(1, 3, 1, 1).expand(N, 3, *x.shape[-2:])
+    flat = torch.rand(N, 3, 1, 1, device=dev).expand_as(grey)
+    noise = F.interpolate(torch.rand(N, 3, 8, 4, device=dev), size=x.shape[-2:], mode="bilinear", align_corners=False)
+    u = torch.rand(N, 1, 1, 1, device=dev)
+    bg = torch.where(u < 0.4, grey, torch.where(u < 0.7, flat, noise))
+    return ((x * m + bg * (1 - m)) * 255).round().to(torch.uint8)
+
+
+def random_erase(x, p=0.5, area=(0.02, 0.6)):
+    """Strong random erasing on normalised images [N, 3, H, W]: one rectangle of noise per image with chance p."""
+    N, _, Hh, Ww = x.shape
+    x = x.clone()
+    for i in torch.nonzero(torch.rand(N) < p).flatten().tolist():
+        a = np.random.uniform(*area) * Hh * Ww
+        r = math.exp(np.random.uniform(math.log(0.3), math.log(3.3)))
+        h, w = int(round(math.sqrt(a * r))), int(round(math.sqrt(a / r)))
+        if 0 < h < Hh and 0 < w < Ww:
+            y0, x0 = np.random.randint(0, Hh - h), np.random.randint(0, Ww - w)
+            x[i, :, y0:y0 + h, x0:x0 + w] = torch.randn(3, h, w, device=x.device)
+    return x
 
 
 def evaluate_all(encoder, val, test):
@@ -101,16 +182,35 @@ def main():
     if args.max_steps:
         steps = min(steps, args.max_steps)
     use_masks = args.bg_swap_p > 0
+    web, web_starts, n_web = None, None, 0
+    if args.web:
+        web, per_cache = load_web(args.root, args.web)
+        ok = (web["length"] >= window) & (web["sharp"] >= args.min_sharp)
+        web_starts = np.concatenate([np.arange(s, s + n - window + 1) for s, n in zip(web["start"][ok], web["length"][ok])])
+        prop = args.clips * len(web_starts) / (len(web_starts) + len(starts))      # share by amount of data
+        n_web = int(round(min(prop, args.clips * args.web_max_frac)))
+        print(f"Web cut-outs (no labels) from {args.web} ({' + '.join(map(str, per_cache))} pieces): {ok.sum()} pieces "
+              f"after the blur filter, {len(web_starts)} possible clips -> {n_web} of the {args.clips} clips per step "
+              f"are web cut-outs (by amount of data it would be {prop:.0f}; cap {args.web_max_frac:.0%}), "
+              f"{args.clips - n_web} MARS")
+    n_mars = args.clips - n_web
     print(f"{len(starts)} possible clips of {window} frames from {usable}/{total_tr} training tracklets "
           f"(shorter ones skipped); {args.clips} clips x {window} frames = {args.clips * window} images/step; "
           f"{steps} steps/epoch")
 
-    def load_batch(clip_start):
+    def rows_of(cache, clip_start, key):
         rows = clip_start[:, None] + np.arange(window)              # [clips, window]
         uniq, inv = np.unique(rows.ravel(), return_inverse=True)     # read each row once, in file order
-        f = torch.from_numpy(train["frames"][uniq][inv]).pin_memory()
-        m = torch.from_numpy(train["masks"][uniq][inv]).pin_memory() if use_masks else None
-        return f, m
+        return torch.from_numpy(np.asarray(cache[key][uniq])[inv]).pin_memory()
+
+    def load_batch(_=None):
+        cs = rng.choice(starts, n_mars)
+        f = rows_of(train, cs, "frames")
+        m = rows_of(train, cs, "masks") if use_masks else None
+        if not n_web:
+            return f, m, None, None
+        ws = rng.choice(web_starts, n_web)
+        return f, m, rows_of(web, ws, "frames"), rows_of(web, ws, "masks")
 
     # ---- model
     encoder = (vit_tiny() if args.model == "tiny" else vit_small()).to(device)
@@ -150,22 +250,37 @@ def main():
     log.writerow(row)
 
     aug = dict(bg_swap_p=args.bg_swap_p, grey_p=args.grey_p, channel_gain=args.channel_gain, centre=args.centre)
+    v2 = args.recipe == "v2"
+    if v2:
+        aug.update(grey_p=0.05, jitter_strength=0.0)
+        print("Recipe v2: no brightness/contrast/saturation jitter, greyscale 5%, strong erasing on past frames, "
+              "varied cut-out outline and fill")
     start = time.time()
     prefetch = ThreadPoolExecutor(max_workers=1)
     for epoch in range(1, args.epochs + 1):
         sums = torch.zeros(4, device=device)
-        nxt = prefetch.submit(load_batch, rng.choice(starts, args.clips))
+        nxt = prefetch.submit(load_batch)
         for step in range(steps):
-            f_cpu, m_cpu = nxt.result()
+            f_cpu, m_cpu, wf_cpu, wm_cpu = nxt.result()
             if step + 1 < steps:
-                nxt = prefetch.submit(load_batch, rng.choice(starts, args.clips))
-            frames = f_cpu.to(device, non_blocking=True).view(args.clips, window, *f_cpu.shape[1:])
-            masks = m_cpu.to(device, non_blocking=True).view(args.clips, window, *m_cpu.shape[1:]) if use_masks else None
+                nxt = prefetch.submit(load_batch)
+            frames = f_cpu.to(device, non_blocking=True).view(n_mars, window, *f_cpu.shape[1:])
+            masks = m_cpu.to(device, non_blocking=True).view(n_mars, window, *m_cpu.shape[1:]) if use_masks else None
             c, t = args.n_ctx, args.n_tgt
             ctx = augment_once(frames[:, :c].flatten(0, 1), tuple(args.global_scale),
-                               masks[:, :c].flatten(0, 1) if use_masks else None, **aug).view(args.clips, c, 3, 128, 64)
+                               masks[:, :c].flatten(0, 1) if use_masks else None, **aug).view(n_mars, c, 3, 128, 64)
             tgt = augment_once(frames[:, c:].flatten(0, 1), tuple(args.local_scale),
-                               masks[:, c:].flatten(0, 1) if use_masks else None, **aug).view(args.clips, t, 3, 128, 64)
+                               masks[:, c:].flatten(0, 1) if use_masks else None, **aug).view(n_mars, t, 3, 128, 64)
+            if n_web:                                   # cut-outs: no background to swap
+                cut = web_cutout_v2 if v2 else web_cutout_small
+                wf = cut(wf_cpu.to(device, non_blocking=True), wm_cpu.to(device, non_blocking=True))
+                wf = wf.view(n_web, window, *wf.shape[1:])
+                waug = dict(aug, bg_swap_p=0.0)
+                wctx = augment_once(wf[:, :c].flatten(0, 1), tuple(args.global_scale), None, **waug).view(n_web, c, 3, 128, 64)
+                wtgt = augment_once(wf[:, c:].flatten(0, 1), tuple(args.local_scale), None, **waug).view(n_web, t, 3, 128, 64)
+                ctx, tgt = torch.cat([ctx, wctx]), torch.cat([tgt, wtgt])
+            if v2:                                       # strong erasing on the past frames only
+                ctx = random_erase(ctx.flatten(0, 1)).view_as(ctx)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 z_ctx, z_tgt, pred = model(ctx, tgt)
             loss, prd, reg, copy = temporal_loss(z_ctx, z_tgt, pred, sigreg, args.lam)
