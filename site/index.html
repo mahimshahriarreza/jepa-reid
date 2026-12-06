@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JEPA·REID — it learned by watching</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    // pick the theme before the page paints (no white flash in dark mode)
+    try { if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="shell">
+    <!-- ============ sidebar ============ -->
+    <aside class="sidebar" id="sidebar">
+      <a class="logo" href="#/home">
+        <span class="logo-mark" aria-hidden="true"><b></b></span>
+        <span class="logo-text">JEPA·REID</span>
+      </a>
+
+      <nav class="nav">
+        <a href="#/home" data-route="home"><svg class="ic"><use href="#i-home"/></svg>Home</a>
+        <a href="#/search" data-route="search"><svg class="ic"><use href="#i-search"/></svg>Search</a>
+        <a href="#/lab" data-route="lab"><svg class="ic"><use href="#i-flask"/></svg>Ablation Lab</a>
+        <a href="#/how" data-route="how"><svg class="ic"><use href="#i-info"/></svg>How it works</a>
+        <a href="#/report" data-route="report"><svg class="ic"><use href="#i-layers"/></svg>Report</a>
+      </nav>
+
+      <div class="side-label">THE REPORT</div>
+      <ul class="side-chaps" id="side-chaps"></ul>
+
+      <div class="side-bottom">
+        <a class="btn btn-yellow btn-block" href="#/lab"><svg class="ic"><use href="#i-flask"/></svg>Break the model</a>
+        <button class="side-link" id="lock-btn" type="button"><svg class="ic"><use href="#i-lock"/></svg>Lock</button>
+      </div>
+    </aside>
+
+    <!-- ============ main ============ -->
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menu-btn" type="button" aria-label="Menu"><svg class="ic"><use href="#i-menu"/></svg></button>
+        <span class="crumb" id="crumb">HOME</span>
+        <span class="sep"></span>
+        <span class="hint"><kbd>R</kbd> random person</span>
+        <span class="hint"><kbd>L</kbd> lab</span>
+        <span class="hint"><kbd>D</kbd> dark mode</span>
+        <span class="grow"></span>
+        <span class="rec"><span class="rec-dot"></span>REC</span>
+        <span class="clock" id="clock">CAM 01 · 00:00:00</span>
+        <button class="icon-btn" id="theme-btn" type="button" aria-label="Dark mode"><svg class="ic"><use href="#i-moon"/></svg></button>
+      </header>
+
+      <main id="view" class="view" tabindex="-1"></main>
+
+      <footer class="footer">
+        <span>MAHIM SHAHRIAR · PATTERN RECOGNITION &amp; NEURAL NETWORKS · 2026</span>
+        <span>MARS DATASET (RESEARCH USE ONLY) · NOTHING LEAVES THIS PAGE</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ============ lock screen ============ -->
+  <div class="lock" id="lock" hidden>
+    <form class="card lock-card" id="lock-form">
+      <div class="eyebrow"><span class="dot" style="--c:var(--red)"></span>LOCKED · ENCRYPTED DATA</div>
+      <h1 class="lock-title">WHO GOES <mark data-tag="UNKNOWN">THERE?</mark></h1>
+      <p>This page shows images from the MARS research dataset, so its data is encrypted. Enter the password to unlock it in your browser.</p>
+      <div class="lock-row">
+        <input id="lock-input" type="password" autocomplete="current-password" placeholder="Password" required>
+        <button class="btn btn-ink" type="submit">Unlock</button>
+      </div>
+      <div class="lock-err" id="lock-err" hidden>That's not it. Try again.</div>
+    </form>
+  </div>
+
+  <!-- ============ icons ============ -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+      <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7 15h10"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+      <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8a1 1 0 0 1 1-1h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><circle cx="12" cy="13" r="4"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    </defs>
+  </svg>
+
+  <script src="js/content.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/report.js"></script>
+  <script src="js/how.js"></script>
+  <script src="js/search.js"></script>
+  <script src="js/live.js"></script>
+  <script src="js/lab.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
