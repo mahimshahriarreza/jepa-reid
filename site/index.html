@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=3">
   <script>
     // pick the theme before the page paints (no white flash in dark mode)
     try { if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -35,7 +35,7 @@
       <ul class="side-chaps" id="side-chaps"></ul>
 
       <div class="side-bottom">
-        <a class="btn btn-yellow btn-block" href="#/lab"><svg class="ic"><use href="#i-flask"/></svg>Break the model</a>
+        <a class="btn btn-yellow btn-block" href="#/next"><svg class="ic"><use href="#i-bolt"/></svg>What we try next</a>
         <button class="side-link" id="lock-btn" type="button"><svg class="ic"><use href="#i-lock"/></svg>Lock</button>
       </div>
     </aside>
@@ -102,14 +102,15 @@
     </defs>
   </svg>
 
-  <script src="js/content.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/charts.js"></script>
-  <script src="js/report.js"></script>
-  <script src="js/how.js"></script>
-  <script src="js/search.js"></script>
-  <script src="js/live.js"></script>
-  <script src="js/lab.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/content.js?v=3"></script>
+  <script src="js/data.js?v=3"></script>
+  <script src="js/charts.js?v=3"></script>
+  <script src="js/report.js?v=3"></script>
+  <script src="js/how.js?v=3"></script>
+  <script src="js/next.js?v=3"></script>
+  <script src="js/search.js?v=3"></script>
+  <script src="js/live.js?v=3"></script>
+  <script src="js/lab.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
 </body>
 </html>

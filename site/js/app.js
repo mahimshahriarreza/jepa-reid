@@ -155,6 +155,7 @@
     search: { crumb: "SEARCH", render: () => SearchPage.render(), mount: (p) => SearchPage.mount(p), unmount: () => SearchPage.unmount() },
     lab: { crumb: "ABLATION LAB", render: () => LabPage.render(), mount: () => LabPage.mount() },
     how: { crumb: "HOW IT WORKS", render: () => HowPage.render() },
+    next: { crumb: "WHAT'S NEXT", render: () => NextPage.render() },
     report: { crumb: "REPORT", render: (sub) => ReportPage.render(sub), mount: () => ReportPage.mount() },
   };
 
