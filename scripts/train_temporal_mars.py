@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 from jepa_reid.data.gpu_augment import augment_once
@@ -87,6 +88,13 @@ def get_args():
                    help="at most this share of each step's clips are web clips (the rest stay MARS)")
     p.add_argument("--min-sharp", type=float, default=18.0, help="skip web pieces blurrier than this")
     p.add_argument("--recipe", default="v1", choices=["v1", "v2"], help="v2: keep colour, strong erasing, varied cut-out fill")
+    # EXP-042 (E5): agreement across time. Every frame of a clip must also agree with the mean of the clip's past frames
+    # (LeJEPA's view agreement, with the views taken from different moments), mixed with future prediction.
+    p.add_argument("--xframe-weight", type=float, default=0.0,
+                   help="share of cross-frame agreement in the main loss (0 = prediction only, as before)")
+    # EXP-043 (E6): camera-adversarial loss during pretraining. Camera numbers come with the footage (no identity labels):
+    # a small classifier guesses each MARS clip's camera through a gradient-reversal layer, so the encoder learns to hide it.
+    p.add_argument("--cam-adv", type=float, default=0.0, help="weight of the camera-adversarial loss (0 = off)")
     return p.parse_args()
 
 
@@ -102,6 +110,20 @@ def load_web(root, names):
         web["frames"] = CombinedRows(web["frames"], c["frames"])
         web["masks"] = CombinedRows(web["masks"], c["masks"])
     return web, [len(c["start"]) for c in caches]
+
+
+class GradReverse(torch.autograd.Function):
+    """Identity going forward; gradient times -alpha going backward (the camera classifier learns to find the
+    camera, the encoder below it learns to hide it)."""
+
+    @staticmethod
+    def forward(ctx, x, alpha):
+        ctx.alpha = alpha
+        return x.view_as(x)
+
+    @staticmethod
+    def backward(ctx, g):
+        return -ctx.alpha * g, None
 
 
 def clip_starts(cache, pids, window):
@@ -194,6 +216,11 @@ def main():
               f"are web cut-outs (by amount of data it would be {prop:.0f}; cap {args.web_max_frac:.0%}), "
               f"{args.clips - n_web} MARS")
     n_mars = args.clips - n_web
+    # camera of every cache row (MARS clips only; web cut-outs have no MARS camera)
+    cam_ids = np.unique(train["cam"])
+    row_cam = np.zeros(len(train["frames"]), dtype=np.int64)
+    for s0, n0, c0 in zip(train["start"], train["length"], train["cam"]):
+        row_cam[s0:s0 + n0] = np.searchsorted(cam_ids, c0)
     print(f"{len(starts)} possible clips of {window} frames from {usable}/{total_tr} training tracklets "
           f"(shorter ones skipped); {args.clips} clips x {window} frames = {args.clips * window} images/step; "
           f"{steps} steps/epoch")
@@ -207,21 +234,29 @@ def main():
         cs = rng.choice(starts, n_mars)
         f = rows_of(train, cs, "frames")
         m = rows_of(train, cs, "masks") if use_masks else None
+        cams = torch.from_numpy(row_cam[cs])
         if not n_web:
-            return f, m, None, None
+            return f, m, None, None, cams
         ws = rng.choice(web_starts, n_web)
-        return f, m, rows_of(web, ws, "frames"), rows_of(web, ws, "masks")
+        return f, m, rows_of(web, ws, "frames"), rows_of(web, ws, "masks"), cams
 
     # ---- model
     encoder = (vit_tiny() if args.model == "tiny" else vit_small()).to(device)
     model = TemporalLeJEPA(encoder, args.n_ctx, args.n_tgt, pred_depth=args.pred_depth).to(device)
     sigreg = SIGReg().to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
+    cam_clf = nn.Sequential(nn.Linear(encoder.dim, 256), nn.ReLU(), nn.Linear(256, len(cam_ids))).to(device)
+    params = list(model.parameters()) + (list(cam_clf.parameters()) if args.cam_adv > 0 else [])
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.wd)
+    if args.xframe_weight > 0:
+        print(f"EXP-042 agreement across time: main loss = {1 - args.xframe_weight:.2f} x prediction + "
+              f"{args.xframe_weight:.2f} x cross-frame agreement")
+    if args.cam_adv > 0:
+        print(f"EXP-043 camera loss during pretraining: weight {args.cam_adv}, {len(cam_ids)} cameras, MARS clips only")
     total, warm = args.epochs * steps, max(1, args.warmup * steps)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: (s + 1) / warm if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, total - warm))))
 
-    cols = ["epoch", "loss", "prediction", "copy_baseline", "sigreg", "lr",
+    cols = ["epoch", "loss", "prediction", "copy_baseline", "sigreg", "xframe", "cam_acc", "lr",
             "val_rank1", "val_mAP", "val_rank1_camnorm", "val_mAP_camnorm",
             "test_rank1", "test_rank5", "test_mAP", "test_rank1_camnorm", "test_rank5_camnorm", "test_mAP_camnorm",
             "test_nn_same_cam", "test_nn_same_cam_camnorm", "nn_same_cam_chance", "eff_rank", "seconds"]
@@ -258,10 +293,10 @@ def main():
     start = time.time()
     prefetch = ThreadPoolExecutor(max_workers=1)
     for epoch in range(1, args.epochs + 1):
-        sums = torch.zeros(4, device=device)
+        sums = torch.zeros(6, device=device)
         nxt = prefetch.submit(load_batch)
         for step in range(steps):
-            f_cpu, m_cpu, wf_cpu, wm_cpu = nxt.result()
+            f_cpu, m_cpu, wf_cpu, wm_cpu, cams_cpu = nxt.result()
             if step + 1 < steps:
                 nxt = prefetch.submit(load_batch)
             frames = f_cpu.to(device, non_blocking=True).view(n_mars, window, *f_cpu.shape[1:])
@@ -282,21 +317,39 @@ def main():
             if v2:                                       # strong erasing on the past frames only
                 ctx = random_erase(ctx.flatten(0, 1)).view_as(ctx)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                z_ctx, z_tgt, pred = model(ctx, tgt)
+                z_ctx, z_tgt, pred, emb = model(ctx, tgt, return_emb=True)
             loss, prd, reg, copy = temporal_loss(z_ctx, z_tgt, pred, sigreg, args.lam)
+            xfr = cam_acc = torch.zeros((), device=device)
+            if args.xframe_weight > 0:                   # E5: every frame agrees with the mean of the past frames
+                zc, zt = z_ctx.float(), z_tgt.float()
+                centre = zc.mean(dim=1, keepdim=True)
+                xfr = (torch.cat([zc, zt], dim=1) - centre).pow(2).mean()
+                w = args.xframe_weight
+                loss = (1 - args.lam) * ((1 - w) * prd + w * xfr) + args.lam * reg
+            if args.cam_adv > 0:                         # E6: hide the camera (MARS clips are the first n_mars)
+                prog = ((epoch - 1) * steps + step) / total
+                alpha = 2.0 / (1.0 + math.exp(-10.0 * prog)) - 1.0
+                clip_emb = emb[:n_mars].float().mean(dim=1)
+                ycam = cams_cpu.to(device, non_blocking=True)
+                cam_logits = cam_clf(GradReverse.apply(clip_emb, alpha))
+                loss = loss + args.cam_adv * F.cross_entropy(cam_logits, ycam)
+                cam_acc = (cam_logits.argmax(dim=1) == ycam).float().mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             sched.step()
-            sums += torch.stack([loss.detach(), prd.detach(), copy, reg.detach()])
+            sums += torch.stack([loss.detach(), prd.detach(), copy, reg.detach(), xfr.detach(), cam_acc.detach()])
             if step % 500 == 0 and step:
                 print(f"  epoch {epoch} step {step}/{steps} ({time.time() - start:.0f} s)")
 
-        loss_m, prd_m, copy_m, reg_m = (sums / steps).tolist()
+        loss_m, prd_m, copy_m, reg_m, xfr_m, cacc_m = (sums / steps).tolist()
         row = {"epoch": epoch, "loss": loss_m, "prediction": prd_m, "copy_baseline": copy_m, "sigreg": reg_m,
+               "xframe": xfr_m, "cam_acc": cacc_m,
                "lr": sched.get_last_lr()[0], "seconds": round(time.time() - start)}
         print(f"epoch {epoch:3d}: loss {loss_m:.4f}  prediction {prd_m:.4f} (copy-the-past {copy_m:.4f})  "
-              f"sigreg {reg_m:.3f}  lr {row['lr']:.1e}  ({row['seconds']} s)")
+              f"sigreg {reg_m:.3f}" + (f"  cross-frame {xfr_m:.4f}" if args.xframe_weight > 0 else "")
+              + (f"  camera classifier {cacc_m:.0%}" if args.cam_adv > 0 else "")
+              + f"  lr {row['lr']:.1e}  ({row['seconds']} s)")
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             do_eval(epoch, row)
         torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch}, out / "last.pt")

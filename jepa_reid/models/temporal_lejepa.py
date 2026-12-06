@@ -51,14 +51,19 @@ class TemporalLeJEPA(nn.Module):
         self.predictor = TemporalPredictor(proj_dim, n_ctx, n_tgt, depth=pred_depth)
         self.n_ctx, self.n_tgt = n_ctx, n_tgt
 
-    def forward(self, ctx, tgt):
+    def forward(self, ctx, tgt, return_emb=False):
         """ctx [B, n_ctx, 3, H, W] (past), tgt [B, n_tgt, 3, H, W] (future)
-        -> z_ctx [B, n_ctx, K], z_tgt [B, n_tgt, K], pred [B, n_tgt, K]"""
+        -> z_ctx [B, n_ctx, K], z_tgt [B, n_tgt, K], pred [B, n_tgt, K]
+        return_emb=True also returns the encoder outputs (fingerprints) of all frames, [B, n_ctx + n_tgt, D]."""
         B = ctx.shape[0]
         x = torch.cat([ctx.flatten(0, 1), tgt.flatten(0, 1)])      # one pass through the encoder
-        z = self.projector(self.encoder(x))
+        emb = self.encoder(x)
+        z = self.projector(emb)
         z_ctx = z[:B * self.n_ctx].view(B, self.n_ctx, -1)
         z_tgt = z[B * self.n_ctx:].view(B, self.n_tgt, -1)
+        if return_emb:
+            e = torch.cat([emb[:B * self.n_ctx].view(B, self.n_ctx, -1), emb[B * self.n_ctx:].view(B, self.n_tgt, -1)], dim=1)
+            return z_ctx, z_tgt, self.predictor(z_ctx), e
         return z_ctx, z_tgt, self.predictor(z_ctx)
 
 
