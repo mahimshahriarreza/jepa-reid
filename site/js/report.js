@@ -185,7 +185,7 @@ window.ReportPage = (() => {
     // ------------------------------------------------------------------------------------------------ 6
     { id: 6, short: "Person cut-outs", title: "People without the background", kicker: "Cut-outs from web video, the silhouette shortcut, and LUPerson", c: "var(--blue)",
       body: () => `
-      <p>Our supervisor's idea: the camera keeps sneaking in through the background, so pretrain on people <b>cut out of their
+      <p>Our professor's idea: the camera keeps sneaking in through the background, so pretrain on people <b>cut out of their
         background</b>, taken from ordinary walking videos found on the web. No labels needed, and no camera to learn.</p>
       ${figure("6.1", "From a web video to a cut-out tracklet", flow([
         { tag: "1", t: "Detect", d: "Faster R-CNN on every 2nd frame" }, { tag: "2", t: "Track", d: "link boxes by overlap" },
