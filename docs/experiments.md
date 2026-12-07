@@ -266,3 +266,32 @@ One entry per run, including failed runs. Template:
   gradient checkpointing), head from vjepa_L_sup_only; 12.3 GB peak, 195 min
 - **Result:** test 83.2 / 75.0 (ViT-B 80.9 / 70.7); 2 clips + mirror 83.2 / 76.0 (81.6 / 71.9); re-ranked **84.5 / 83.8** (83.9 / 81.9); probe 44%
 - **Interpretation:** +4 mAP before re-ranking, twice the seed noise: once both are fine-tuned, the bigger model wins. Best model of the project
+
+## Improvement experiments (Dec 7-10 plan: one change each, 2 seeds, pass = mean validation mAP >= 74.8)
+Baseline: web-cut-out v2 Temporal LeJEPA + full label recipe, validation mAP 74.3 / 74.3 (seeds 0 / 1), test 64.1/51.2 and 62.2/49.4.
+
+## EXP-042 (E5) - Agreement across time in pretraining (--xframe-weight 0.5)
+- **Date:** 2026-12-07
+- **Change:** pretraining loss = 0.5 x future prediction + 0.5 x every frame agreeing with the mean of the clip's past frames
+- **Result (no labels):** best validation mAP 42.7 (epoch 14) vs 39.7; test 31.6 / 19.2 vs 29.6 / 18.5
+- **Result (labels, 525):** validation 72.7 / 72.8 (mean 72.75); test 59.2/47.1 and 59.5/47.7; camera probe 58% / 57% (baseline 48% / 62%)
+- **Interpretation:** fails. Better label-free features, worse start for labels: all frames of a MARS clip share one camera and
+  background, so making them agree rewards exactly the camera information the label stage then has to undo
+- Note: power cut during the seed-1 label run; rerun from scratch
+
+## EXP-043 (E6) - Camera-adversarial loss in pretraining (--cam-adv 0.1)
+- **Date:** 2026-12-07
+- **Result (no labels):** best validation mAP 40.9 (epoch 22) vs 39.7; test 32.2 / 20.0; camera classifier ended at 18% (commonest camera 23%)
+- **Result (labels, 525):** validation 74.4 / 74.9 (mean 74.65); test 65.4/52.8 and 64.1/52.2; probe 59% / 56%
+- **Interpretation:** 0.15 below the pass mark -> third seed (seed 2) per the plan's borderline rule; result pending
+
+## EXP-045 (E4, step 1) - Teacher fingerprints for distillation
+- **Date:** 2026-12-07
+- 8,298 training tracklets, 2 clips + mirrored, 256-d: ViT-B vjepa_ft8_hr_cam_p32 (trained on 525 people, teacher for 525-people
+  runs, no validation leak) and ViT-L vjepa_L_ft8_hr_cam_p32_all (625 people, teacher for the final retrain only)
+
+## EXP-046 (E10) - Does fine-tuned V-JEPA ViT-L use frame order? (test only, no training)
+- **Date:** 2026-12-07
+- In order 83.2 / 75.0; reversed 82.6 / 74.8; 2-frame pairs shuffled 82.7 / 74.2; all 16 frames shuffled 81.5 / 72.8 (Rank-1 / mAP)
+- **Interpretation:** order barely matters (pairs shuffled -0.5 Rank-1): ViT-L recognises people almost entirely by appearance.
+  The full shuffle costs a little more because it also breaks the 2-frame tubes V-JEPA embeds together

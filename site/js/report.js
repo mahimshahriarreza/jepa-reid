@@ -273,9 +273,8 @@ window.ReportPage = (() => {
         <div><b>Use of motion unproven.</b> Our ViT-Tiny averages frames, so it ignores order at test time; V-JEPA could use motion, but we haven't tested it directly (for example by shuffling frames).</div>
       </div>
       <h3>Next steps</h3>
-      <p>More repeats for proper error bars; single-frame LeJEPA with web cut-outs; even harder training examples
-        (a memory of fingerprints from earlier batches); training more of ViT-L's 24 layers; a frame-shuffling test; and a
-        test on another dataset.</p>` },
+      <p>We are now testing ten ideas to improve our Temporal LeJEPA, one change at a time, and adding the results as they come in.</p>
+      <a class="btn btn-yellow btn-sm" href="#/next"><svg class="ic"><use href="#i-bolt"/></svg>What we try next</a>` },
   ];
 
   // ---------------------------------------------------------------- overview

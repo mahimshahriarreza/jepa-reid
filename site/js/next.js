@@ -1,7 +1,7 @@
 /* What's next: the ten improvement experiments (Dec 7-10), why each one, what it does, and how it went.
    To update a result: change its `status` ("planned" | "running" | "passed" | "failed" | "done") and fill `result`. */
 window.NextPage = (() => {
-  const UPDATED = "Dec 6, 2026";
+  const UPDATED = "Dec 7, 2026";
   const BASELINE = 74.3, PASS = 74.8;
 
   const GROUPS = [
@@ -15,11 +15,11 @@ window.NextPage = (() => {
     { id: "E5", group: "pre", title: "Agreement across time", cost: "pretraining + 2 label runs, about 3 hours",
       why: "Single-frame LeJEPA, which makes crops of one picture agree, adapted best once labels arrived (74.9 against 69.5). Predicting the future gave the best features before labels. Each did one half of the job well.",
       idea: "Take the crops from <b>different moments</b> of the same clip: a crop of the legs now must agree with the whole person half a second later. The model has to recognise the person through changes of pose, which is what re-identification asks. Predicting the future stays as a second goal.",
-      status: "planned", result: "" },
+      status: "failed", result: "Better without labels (validation 42.7 against 39.7), but a worse start once labels arrived: 72.7 and 72.8 against 74.3. Making every frame of a clip agree also rewards what the frames share, and in MARS that is the camera and its background: the camera probe rose to 58%, against 48%." },
     { id: "E6", group: "pre", title: "Hide the camera from the start", cost: "pretraining + 2 label runs, about 3 hours",
       why: "Every model we trained without labels learned the camera first. The camera loss lowered the camera probe from 58% to 49%, but we only used it once labels were already there.",
       idea: "Camera numbers come free with the footage, so the same \"guess the camera, then do the opposite\" helper can run <b>during pretraining</b>. The easiest shortcut is blocked before it is learned, and no identity labels are needed.",
-      status: "planned", result: "" },
+      status: "running", result: "Two runs scored 74.4 and 74.9, an average of 74.65, just under the pass mark, so a third run decides. The pretraining did hide the camera: its camera guesser ended at 18%, below the 23% of always guessing the busiest camera." },
     { id: "E7", group: "pre", title: "Predict body parts", cost: "pretraining + 2 label runs, about 3.5 hours",
       why: "The predictor sees one summary per frame. Small details such as a bag strap or the colour of shoes can get lost in a summary, yet they look the same on every camera.",
       idea: "Also predict four bands of the body (head, torso, legs, feet) in the future frames. To do that, the model has to describe each part of the person separately.",
@@ -49,9 +49,9 @@ window.NextPage = (() => {
       idea: "Group all training clips into \"probably the same person\" clusters, train as if those groups were real names, and regroup every few epochs as the model gets better. If it works, fewer real labels are needed.",
       status: "planned", result: "" },
     { id: "E10", group: "check", title: "Does V-JEPA use motion?", cost: "1 test, about 15 minutes",
-      why: "An open question in the paper's limits: V-JEPA reads 16 frames in order, but we never checked whether the order matters to it.",
+      why: "An open question from the report's limits: V-JEPA reads 16 frames in order, but we never checked whether the order matters to it.",
       idea: "Score V-JEPA ViT-L with its frames in the right order and again shuffled. If the score barely moves, it recognises people by appearance alone.",
-      status: "planned", result: "" },
+      status: "done", result: "The order barely matters. Played backwards: -0.6 Rank-1. Frame pairs shuffled: -0.5. All 16 frames shuffled: -1.7. V-JEPA recognises people almost entirely by how they look, not how they move." },
   ];
 
   const STATUS = { planned: "Planned", running: "Running", passed: "Passed", failed: "No gain", done: "Done" };
@@ -73,8 +73,8 @@ window.NextPage = (() => {
     <div class="page-head">
       <span class="eyebrow"><span class="dot" style="--c:var(--yellow)"></span>WHAT'S NEXT · DEC 7 TO 10</span>
       <h1>Ten ways to make it <mark data-tag="PASS MARK · ${PASS}">better.</mark></h1>
-      <p>The report ends with ideas for improving our Temporal LeJEPA. Over four days we test every one of them, one change at a
-        time, with the same rules as the rest of the project. This page explains each idea and fills in as results come in.</p>
+      <p>Over four days we test ten ideas for improving our Temporal LeJEPA, one change at a time, with the same rules as the
+        rest of the project. This page explains each idea and fills in as results come in.</p>
     </div>
 
     <div class="nx-rules">
@@ -89,6 +89,7 @@ window.NextPage = (() => {
       <span class="nx-status s-running">${count("running")} running</span>
       <span class="nx-status s-passed">${count("passed")} passed</span>
       <span class="nx-status s-failed">${count("failed")} no gain</span>
+      <span class="nx-status s-done">${count("done")} done</span>
     </div>
 
     ${GROUPS.map((g) => `

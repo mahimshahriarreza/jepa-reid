@@ -41,7 +41,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from jepa_reid.data.gpu_augment import augment_once, normalise
+from jepa_reid.data.gpu_augment import augment_once, normalise, to_model_input
 from jepa_reid.data.mars import load_cache, load_split
 from jepa_reid.eval import evaluate
 from jepa_reid.eval.mars_eval import describe, fingerprints, score
@@ -84,7 +84,57 @@ def get_args():
                    help="before the triplet loss, remove the batch's average fingerprint (batch) or each camera's "
                         "average fingerprint within the batch (cam). Only the triplet sees this; ID loss, BNNeck, "
                         "camera loss and testing are unchanged.")
+    # ---- improvement experiments (Dec 2026); all off by default, so earlier commands behave exactly as before
+    p.add_argument("--pool", default="mean", choices=["mean", "attn"],
+                   help="E1 (EXP-047): how frames become one fingerprint. attn = a small layer scores every frame "
+                        "and the frames are averaged with those weights (sharp, unblocked frames count more)")
+    p.add_argument("--pos-other-cam", action="store_true",
+                   help="E2 (EXP-048): the triplet's hardest positive must come from another camera "
+                        "(falls back to any camera when the batch has none for that person)")
+    p.add_argument("--neg-memory", type=int, default=0,
+                   help="E3 (EXP-049): keep this many fingerprints from earlier batches as extra triplet negatives")
+    p.add_argument("--distill", default="",
+                   help="E4 (EXP-045): teacher fingerprints (.npz from extract_teacher_fingerprints.py); the student's "
+                        "batch similarity matrix is pulled towards the teacher's")
+    p.add_argument("--distill-weight", type=float, default=10.0)
     return p.parse_args()
+
+
+class AttnPool(nn.Module):
+    """E1: per-frame score -> softmax over the frames of a clip -> weighted average. Starts as a plain mean
+    (zero weights), so training begins exactly where the mean-pooled model does."""
+
+    def __init__(self, dim):
+        super().__init__()
+        self.score = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, 1))
+        nn.init.zeros_(self.score[1].weight), nn.init.zeros_(self.score[1].bias)
+
+    def weights(self, per_frame):                         # [n, T, D] -> [n, T, 1]
+        return torch.softmax(self.score(per_frame.float()).float(), dim=1)
+
+    def forward(self, per_frame):
+        return (self.weights(per_frame) * per_frame.float()).sum(dim=1)
+
+
+def triplet_plus(f, labels, cams, margin, other_cam=False, mem_f=None, mem_y=None):
+    """Batch-hard triplet with two options: positives from other cameras only (E2), and extra negatives from a
+    memory of earlier batches' fingerprints (E3). With neither option it equals batch_hard_triplet."""
+    f = F.normalize(f, dim=1)
+    d = 1 - f @ f.T
+    same = labels[:, None] == labels[None, :]
+    eye = torch.eye(len(f), dtype=torch.bool, device=f.device)
+    pos = same & ~eye
+    if other_cam:
+        xcam = pos & (cams[:, None] != cams[None, :])
+        has = xcam.any(dim=1, keepdim=True)
+        pos = torch.where(has, xcam, pos)                 # no other-camera positive in the batch: any camera
+    hardest_pos = d.masked_fill(~pos, -1.0).max(dim=1).values
+    hardest_neg = d.masked_fill(same, 9.0).min(dim=1).values
+    if mem_f is not None and len(mem_f):
+        dm = 1 - f @ mem_f.T
+        dm = dm.masked_fill(labels[:, None] == mem_y[None, :], 9.0)
+        hardest_neg = torch.minimum(hardest_neg, dm.min(dim=1).values)
+    return F.relu(hardest_pos - hardest_neg + margin).mean(), (hardest_pos < hardest_neg).float().mean()
 
 
 class GradReverse(torch.autograd.Function):
@@ -183,7 +233,22 @@ def main():
     classifier = nn.Linear(encoder.dim, C, bias=False).to(device)
     nn.init.normal_(classifier.weight, std=0.001)
     cam_clf = nn.Sequential(nn.Linear(encoder.dim, 256), nn.ReLU(), nn.Linear(256, len(cam_ids))).to(device)
-    mods = (encoder, bnneck, classifier) + ((cam_clf,) if args.cam_adv > 0 else ())
+    pool = AttnPool(encoder.dim).to(device) if args.pool == "attn" else None
+    mods = (encoder, bnneck, classifier) + ((cam_clf,) if args.cam_adv > 0 else ()) + ((pool,) if pool else ())
+    teacher = None
+    if args.distill:
+        z = np.load(args.distill)
+        if not (np.array_equal(z["pid"], train["pid"]) and np.array_equal(z["start"], train["start"])):
+            raise RuntimeError(f"{args.distill} is not in the same tracklet order as the training cache")
+        teacher = torch.from_numpy(z["fp"]).to(device)
+        print(f"E4 distillation: teacher {args.distill} ({teacher.shape[1]}-d), weight {args.distill_weight}")
+    if args.pool == "attn":
+        print("E1 attention pooling over frames")
+    if args.pos_other_cam:
+        print("E2 triplet positives from other cameras only")
+    if args.neg_memory:
+        print(f"E3 memory of the last {args.neg_memory} fingerprints as extra negatives")
+    mem_f = mem_y = None
     params = [p for m in mods for p in m.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.wd)
     B = args.P * args.K
@@ -197,9 +262,28 @@ def main():
     def search_fn(x):                                    # per-frame search fingerprint (BatchNorm is per-frame
         return bnneck(encoder(x))                        # affine in eval mode, so averaging over frames commutes)
 
+    @torch.no_grad()
+    def pooled_fps(frames_mm, n, T=16, chunk=128):
+        """Like mars_eval.fingerprints, but frames are averaged with the attention weights (E1)."""
+        out_f = []
+        for i in range(0, n, chunk):
+            j = min(n, i + chunk)
+            x = torch.from_numpy(np.array(frames_mm[i * T:j * T])).to(device, non_blocking=True)
+            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                e = encoder(to_model_input(x))
+            e = e.float().view(j - i, T, -1)
+            w = pool.weights(e)
+            out_f.append((w * bnneck(e.flatten(0, 1)).view(j - i, T, -1)).sum(dim=1).cpu())
+        return torch.cat(out_f).numpy()
+
     def fps(cache):
         encoder.eval(), bnneck.eval()
-        f = fingerprints(search_fn, cache["frames"], len(cache["pid"]))
+        if pool is not None:
+            pool.eval()
+            f = pooled_fps(cache["frames"], len(cache["pid"]))
+            pool.train()
+        else:
+            f = fingerprints(search_fn, cache["frames"], len(cache["pid"]))
         encoder.train(), bnneck.train()
         return f
 
@@ -216,7 +300,7 @@ def main():
         uniq, inv = np.unique(rows.ravel(), return_inverse=True)
         f = torch.from_numpy(np.array(train["frames"][uniq])[inv]).pin_memory()
         m = torch.from_numpy(np.array(train["masks"][uniq])[inv]).pin_memory()
-        return f, m, torch.from_numpy(label[idx]), torch.from_numpy(cam_label[idx])
+        return f, m, torch.from_numpy(label[idx]), torch.from_numpy(cam_label[idx]), torch.from_numpy(tidx[idx])
 
     log_f = open(out / "log.csv", "w", newline="")
     cols = ["epoch", "loss", "id_loss", "train_acc", "triplet", "triplet_solved", "val_rank1", "val_mAP", "seconds"]
@@ -225,7 +309,7 @@ def main():
 
     def save_best(epoch):
         torch.save({"encoder": encoder.state_dict(), "bnneck": bnneck.state_dict(), "args": vars(args),
-                    "epoch": epoch}, out / "best_val.pt")
+                    "pool": pool.state_dict() if pool is not None else None, "epoch": epoch}, out / "best_val.pt")
 
     start = time.time()
     if args.train_all:
@@ -242,7 +326,7 @@ def main():
         sums, t_epoch = np.zeros(6), time.time()
         nxt = prefetch.submit(load_batch)
         for step in range(steps):
-            f_cpu, m_cpu, y, ycam = nxt.result()
+            f_cpu, m_cpu, y, ycam, tix = nxt.result()
             if step + 1 < steps:
                 nxt = prefetch.submit(load_batch)
             frames, masks = f_cpu.to(device, non_blocking=True), m_cpu.to(device, non_blocking=True)
@@ -252,11 +336,25 @@ def main():
                 x = random_erase(x, args.erase_p)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 per_frame = encoder(x)
-            feat = per_frame.float().view(B, args.frames, -1).mean(dim=1)               # clip fingerprint
+            pf = per_frame.float().view(B, args.frames, -1)
+            feat = pool(pf) if pool is not None else pf.mean(dim=1)                      # clip fingerprint
             logits = classifier(bnneck(feat))
             id_loss = F.cross_entropy(logits, y, label_smoothing=args.smooth)
-            tri, solved = batch_hard_triplet(centre_for_triplet(feat, ycam, args.triplet_center), y, args.margin)
+            tf = centre_for_triplet(feat, ycam, args.triplet_center)
+            if args.pos_other_cam or args.neg_memory:
+                tri, solved = triplet_plus(tf, y, ycam, args.margin, other_cam=args.pos_other_cam,
+                                           mem_f=mem_f, mem_y=mem_y)
+            else:
+                tri, solved = batch_hard_triplet(tf, y, args.margin)
             loss = id_loss + tri
+            if args.neg_memory:                          # E3: remember this batch for the next steps
+                nf, ny = F.normalize(feat.detach(), dim=1), y.detach()
+                mem_f = nf if mem_f is None else torch.cat([nf, mem_f])[:args.neg_memory]
+                mem_y = ny if mem_y is None else torch.cat([ny, mem_y])[:args.neg_memory]
+            if teacher is not None:                      # E4: match the teacher's view of who looks like whom
+                fs = F.normalize(feat, dim=1)
+                ft = F.normalize(teacher[tix.to(device)], dim=1)
+                loss = loss + args.distill_weight * (fs @ fs.T - ft @ ft.T).pow(2).mean()
             cam_acc = torch.zeros((), device=device)
             if args.cam_adv > 0:
                 prog = ((epoch - 1) * steps + step) / total
@@ -301,6 +399,8 @@ def main():
     ck = torch.load(out / "best_val.pt", map_location=device)
     encoder.load_state_dict(ck["encoder"])
     bnneck.load_state_dict(ck["bnneck"])
+    if pool is not None:
+        pool.load_state_dict(ck["pool"])
     how = "all 625 people" if args.train_all else "chosen on validation people"
     print(f"\nFINAL ({start_kind} start, epoch {ck['epoch']}, {how}; scored on test):")
     ft = fps(test)
@@ -329,10 +429,15 @@ def main():
             fr = torch.from_numpy(np.array(hr["frames"][i * Ts:j * Ts])).to(device).float() / 255
             x = normalise(F.interpolate(fr, size=(128, 64), mode="area"))
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                f = search_fn(x).float()
-                if flip:
-                    f = f + search_fn(torch.flip(x, dims=[-1])).float()
-            out_f.append(f.view(j - i, Ts, -1).mean(dim=1).cpu())
+                views = [x, torch.flip(x, dims=[-1])] if flip else [x]
+                f = 0
+                for v in views:
+                    if pool is None:
+                        f = f + search_fn(v).float().view(j - i, Ts, -1).mean(dim=1)
+                    else:
+                        e = encoder(v).float().view(j - i, Ts, -1)
+                        f = f + (pool.weights(e) * bnneck(e.flatten(0, 1)).view(j - i, Ts, -1)).sum(dim=1)
+            out_f.append(f.cpu())
         encoder.train(), bnneck.train()
         return torch.cat(out_f).numpy()
 

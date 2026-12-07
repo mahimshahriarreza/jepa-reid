@@ -95,6 +95,8 @@ def get_args():
     # EXP-043 (E6): camera-adversarial loss during pretraining. Camera numbers come with the footage (no identity labels):
     # a small classifier guesses each MARS clip's camera through a gradient-reversal layer, so the encoder learns to hide it.
     p.add_argument("--cam-adv", type=float, default=0.0, help="weight of the camera-adversarial loss (0 = off)")
+    p.add_argument("--resume", action="store_true",
+                   help="continue an interrupted run (same --name and settings) from its last finished epoch")
     return p.parse_args()
 
 
@@ -260,10 +262,23 @@ def main():
             "val_rank1", "val_mAP", "val_rank1_camnorm", "val_mAP_camnorm",
             "test_rank1", "test_rank5", "test_mAP", "test_rank1_camnorm", "test_rank5_camnorm", "test_mAP_camnorm",
             "test_nn_same_cam", "test_nn_same_cam_camnorm", "nn_same_cam_chance", "eff_rank", "seconds"]
-    log_f = open(out / "log.csv", "w", newline="")
-    log = csv.DictWriter(log_f, fieldnames=cols)
-    log.writeheader()
     best = {"": -1.0, "_camnorm": -1.0}
+    first_epoch = 1
+    if args.resume and (out / "last.pt").exists():
+        ck = torch.load(out / "last.pt", map_location=device, weights_only=False)
+        if "opt" not in ck:
+            raise RuntimeError("last.pt was saved before --resume existed; this run has to start over")
+        model.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"]), sched.load_state_dict(ck["sched"])
+        cam_clf.load_state_dict(ck["cam_clf"])
+        best, first_epoch = ck["best"], ck["epoch"] + 1
+        print(f"RESUMING {args.name} after epoch {ck['epoch']} (best validation mAP so far {best['']:.1%})")
+    elif args.resume:
+        print("--resume: no last.pt yet, starting from the beginning")
+    resuming = first_epoch > 1
+    log_f = open(out / "log.csv", "a" if resuming else "w", newline="")
+    log = csv.DictWriter(log_f, fieldnames=cols)
+    if not resuming:
+        log.writeheader()
 
     def do_eval(epoch, row):
         rv, rt, er = evaluate_all(encoder, val, test)
@@ -279,10 +294,11 @@ def main():
                 torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch}, out / fname)
                 print(f"   new best validation mAP{suffix or ' (as is)'}: {rv['mAP' + suffix]:.1%} -> {fname}")
 
-    print("epoch 0 (untrained):")
-    row = {"epoch": 0, "seconds": 0}
-    do_eval(0, row)
-    log.writerow(row)
+    if not resuming:
+        print("epoch 0 (untrained):")
+        row = {"epoch": 0, "seconds": 0}
+        do_eval(0, row)
+        log.writerow(row)
 
     aug = dict(bg_swap_p=args.bg_swap_p, grey_p=args.grey_p, channel_gain=args.channel_gain, centre=args.centre)
     v2 = args.recipe == "v2"
@@ -292,7 +308,7 @@ def main():
               "varied cut-out outline and fill")
     start = time.time()
     prefetch = ThreadPoolExecutor(max_workers=1)
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(first_epoch, args.epochs + 1):
         sums = torch.zeros(6, device=device)
         nxt = prefetch.submit(load_batch)
         for step in range(steps):
@@ -352,7 +368,8 @@ def main():
               + f"  lr {row['lr']:.1e}  ({row['seconds']} s)")
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             do_eval(epoch, row)
-        torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch}, out / "last.pt")
+        torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch, "opt": opt.state_dict(),
+                    "sched": sched.state_dict(), "cam_clf": cam_clf.state_dict(), "best": best}, out / "last.pt")
         log.writerow(row)
         log_f.flush()
     log_f.close()
