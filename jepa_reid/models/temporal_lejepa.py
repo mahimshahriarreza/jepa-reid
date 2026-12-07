@@ -44,12 +44,40 @@ class TemporalPredictor(nn.Module):
 
 
 class TemporalLeJEPA(nn.Module):
-    def __init__(self, encoder, n_ctx=4, n_tgt=4, proj_hidden=1024, proj_dim=256, pred_depth=2):
+    def __init__(self, encoder, n_ctx=4, n_tgt=4, proj_hidden=1024, proj_dim=256, pred_depth=2, n_parts=0):
         super().__init__()
         self.encoder = encoder
         self.projector = Projector(encoder.dim, proj_hidden, proj_dim)
         self.predictor = TemporalPredictor(proj_dim, n_ctx, n_tgt, depth=pred_depth)
         self.n_ctx, self.n_tgt = n_ctx, n_tgt
+        # E7 (EXP-050): body-part prediction. The patch tokens of each frame are averaged in n_parts horizontal bands
+        # (head to feet); a second projector + predictor predict every future frame's bands from the past frames'
+        # bands. One token per (time step, band), so the predictor knows which band of which frame it fills in.
+        self.n_parts = n_parts
+        if n_parts:
+            self.part_projector = Projector(encoder.dim, proj_hidden, proj_dim)
+            self.part_predictor = TemporalPredictor(proj_dim, n_ctx * n_parts, n_tgt * n_parts, depth=pred_depth)
+
+    def _bands(self, patches):
+        """patch tokens [N, gh*gw, D] -> band summaries [N, n_parts, D] (mean over each horizontal band)"""
+        gh, gw = self.encoder.patch_embed.grid
+        p = patches.view(patches.shape[0], gh, gw, -1)
+        return torch.stack([b.mean(dim=(1, 2)) for b in p.chunk(self.n_parts, dim=1)], dim=1)
+
+    def forward_parts(self, ctx, tgt):
+        """Like forward(..., return_emb=True), plus the parts: returns
+        (z_ctx, z_tgt, pred, emb, zp_ctx [B, n_ctx*P, K], zp_tgt [B, n_tgt*P, K], pred_p [B, n_tgt*P, K])"""
+        B, P = ctx.shape[0], self.n_parts
+        x = torch.cat([ctx.flatten(0, 1), tgt.flatten(0, 1)])
+        emb, patches = self.encoder(x, return_patches=True)
+        z = self.projector(emb)
+        z_ctx = z[:B * self.n_ctx].view(B, self.n_ctx, -1)
+        z_tgt = z[B * self.n_ctx:].view(B, self.n_tgt, -1)
+        e = torch.cat([emb[:B * self.n_ctx].view(B, self.n_ctx, -1), emb[B * self.n_ctx:].view(B, self.n_tgt, -1)], dim=1)
+        zp = self.part_projector(self._bands(patches).flatten(0, 1)).view(len(x), P, -1)
+        zp_ctx = zp[:B * self.n_ctx].reshape(B, self.n_ctx * P, -1)
+        zp_tgt = zp[B * self.n_ctx:].reshape(B, self.n_tgt * P, -1)
+        return z_ctx, z_tgt, self.predictor(z_ctx), e, zp_ctx, zp_tgt, self.part_predictor(zp_ctx)
 
     def forward(self, ctx, tgt, return_emb=False):
         """ctx [B, n_ctx, 3, H, W] (past), tgt [B, n_tgt, 3, H, W] (future)

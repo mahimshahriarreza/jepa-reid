@@ -42,9 +42,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from jepa_reid.data.gpu_augment import augment_once, normalise, to_model_input
-from jepa_reid.data.mars import load_cache, load_split
+from jepa_reid.data.mars import fit_masks, load_cache, load_eval_cache, load_split, make_encoder
 from jepa_reid.eval import evaluate
-from jepa_reid.eval.mars_eval import describe, fingerprints, score
+from jepa_reid.eval import camera_normalise
+from jepa_reid.eval.mars_eval import describe, fingerprints, score, tracklet_fingerprints
 from jepa_reid.eval.rerank import k_reciprocal_rerank
 from jepa_reid.eval.vjepa_report import full_report
 from jepa_reid.models import vit_small, vit_tiny
@@ -97,7 +98,48 @@ def get_args():
                    help="E4 (EXP-045): teacher fingerprints (.npz from extract_teacher_fingerprints.py); the student's "
                         "batch similarity matrix is pulled towards the teacher's")
     p.add_argument("--distill-weight", type=float, default=10.0)
+    p.add_argument("--hr", action="store_true",
+                   help="E9 (EXP-051): full-resolution 256x128 frames; the --init checkpoint must be a full-resolution one")
+    # E8 (EXP-052): cross-camera pseudo-identities, NO identity labels. Every --recluster-every epochs the training
+    # tracklets are fingerprinted, camera-normalised and clustered (k-reciprocal distance + DBSCAN); the clusters replace
+    # the person labels for the ID loss and the triplet. True labels only print how clean the clusters are.
+    p.add_argument("--pseudo", action="store_true", help="E8: train on clusters instead of person labels")
+    p.add_argument("--recluster-every", type=int, default=5)
+    p.add_argument("--eps", type=float, default=0.6, help="DBSCAN radius on the k-reciprocal (Jaccard) distance")
+    p.add_argument("--min-samples", type=int, default=3, help="DBSCAN: tracklets needed to start a cluster")
     return p.parse_args()
+
+
+def dbscan_precomputed(d, eps, min_samples):
+    """DBSCAN on a distance matrix [N, N]: core items have >= min_samples items (themselves included) within eps;
+    core items within eps of each other share a cluster; other items join their nearest core item within eps,
+    or stay unclustered (-1)."""
+    N = len(d)
+    nb = d <= eps
+    np.fill_diagonal(nb, True)
+    core = nb.sum(axis=1) >= min_samples
+    ci = np.flatnonzero(core)
+    parent = np.arange(N)
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    a, b = np.nonzero(np.triu(nb[np.ix_(ci, ci)], 1))
+    for x, y in zip(ci[a], ci[b]):
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            parent[rx] = ry
+    lab, roots = -np.ones(N, dtype=np.int64), {}
+    for i in ci:
+        lab[i] = roots.setdefault(find(i), len(roots))
+    for i in np.flatnonzero(~core):
+        cand = ci[nb[i, ci]]
+        if len(cand):
+            lab[i] = lab[cand[np.argmin(d[i, cand])]]
+    return lab
 
 
 class AttnPool(nn.Module):
@@ -189,18 +231,23 @@ def centre_for_triplet(f, cams, mode):
     return f
 
 
-def build_encoder(init, device):
+def build_encoder(init, device, hr=False):
     if init.lower() == "none":
         print("Starting from RANDOM weights (control run)")
-        return vit_tiny().to(device), "random"
-    ckpt = torch.load(init, map_location="cpu")
+        return make_encoder("tiny", hr).to(device), "random"
+    ckpt = torch.load(init, map_location="cpu", weights_only=False)
     a = ckpt["args"]
-    encoder = vit_tiny() if a.get("model", "tiny") == "tiny" else vit_small()
-    weights = {k[len("encoder."):]: v for k, v in ckpt["model"].items() if k.startswith("encoder.")}
+    if bool(a.get("hr", False)) != hr:
+        raise RuntimeError(f"{init} was trained {'with' if a.get('hr') else 'without'} --hr; use the same setting here")
+    encoder = make_encoder(a.get("model", "tiny"), hr)
+    if "encoder" in ckpt:                                # a label-stage checkpoint (e.g. the E8 pseudo-identity run)
+        weights = ckpt["encoder"]
+    else:                                                # a Temporal LeJEPA checkpoint
+        weights = {k[len("encoder."):]: v for k, v in ckpt["model"].items() if k.startswith("encoder.")}
     if not weights:
-        raise RuntimeError(f"{init} holds no 'encoder.' weights -- is it a Temporal LeJEPA checkpoint?")
+        raise RuntimeError(f"{init} holds no encoder weights -- is it a Temporal LeJEPA checkpoint?")
     encoder.load_state_dict(weights)                     # strict: every encoder weight must be there
-    print(f"Starting from {init} (epoch {ckpt.get('epoch')}): the encoder only; projector and predictor dropped")
+    print(f"Starting from {init} (epoch {ckpt.get('epoch')}): the encoder only; projector, predictor and heads dropped")
     return encoder.to(device), "pretrained"
 
 
@@ -214,8 +261,9 @@ def main():
     (out / "config.json").write_text(json.dumps(vars(args), indent=2))
 
     # ---- data: the same 525 training people as every other run
-    train, split = load_cache(args.root, "train"), load_split(args.root)
-    val, test = load_cache(args.root, "val"), load_cache(args.root, "test")
+    train, split = load_cache(args.root, "train", "cache_hr" if args.hr else "cache"), load_split(args.root)
+    val, test = load_eval_cache(args.root, "val", args.hr), load_eval_cache(args.root, "test", args.hr)
+    H, W = (256, 128) if args.hr else (128, 64)
     people = split["train_pids"] + (split["val_pids"] if args.train_all else [])
     tidx = np.nonzero(np.isin(train["pid"], people))[0]
     classes, label = np.unique(train["pid"][tidx], return_inverse=True)
@@ -227,7 +275,7 @@ def main():
     print(f"{len(tidx)} training tracklets of {C} people; val {len(val['pid'])}, test {len(test['pid'])} tracklets")
 
     # ---- model: encoder + BNNeck + classifier, all trained
-    encoder, start_kind = build_encoder(args.init, device)
+    encoder, start_kind = build_encoder(args.init, device, args.hr)
     bnneck = nn.BatchNorm1d(encoder.dim).to(device)
     bnneck.bias.requires_grad_(False)                    # standard BNNeck: no shift
     classifier = nn.Linear(encoder.dim, C, bias=False).to(device)
@@ -288,7 +336,7 @@ def main():
         return f
 
     def load_batch():
-        people = rng.choice(C, args.P, replace=False)
+        people = rng.choice(C, args.P, replace=C < args.P)   # (E8 can have fewer clusters than P early on)
         idx = np.concatenate([rng.choice(by_class[c], args.K, replace=len(by_class[c]) < args.K) for c in people])
         rows = []
         for i in idx:                                    # frames from a random time window of each tracklet
@@ -322,16 +370,46 @@ def main():
                            centre=args.centre)
     prefetch = ThreadPoolExecutor(max_workers=1)
     last_epoch = args.stop_epoch or args.epochs
+    true_label = label.copy()
     for epoch in range(1, last_epoch + 1):
+        if args.pseudo and (epoch - 1) % args.recluster_every == 0:     # E8: new pseudo-identities
+            t_c = time.time()
+            encoder.eval(), bnneck.eval()
+            fb = tracklet_fingerprints(search_fn, train, tidx)
+            encoder.train(), bnneck.train()
+            dist = k_reciprocal_rerank(camera_normalise(fb, train["cam"][tidx]), np.arange(len(tidx)),
+                                       np.arange(len(tidx)), k1=20, k2=6, lam=0.0)
+            pl = dbscan_precomputed(dist, args.eps, args.min_samples)
+            del dist
+            label, C = pl, int(pl.max()) + 1
+            by_class = [np.nonzero(pl == c)[0] for c in range(C)]
+            # how clean are the clusters? (true labels used ONLY for this printout)
+            inc = pl >= 0
+            purity = sum(np.bincount(true_label[by_class[c]]).max() for c in range(C)) / max(1, inc.sum())
+            ncam = np.mean([len(np.unique(cam_label[m])) for m in by_class])
+            print(f"   pseudo-identities (epoch {epoch}): {C} clusters from {inc.sum()}/{len(pl)} tracklets "
+                  f"(true people: {len(np.unique(true_label))}); purity {purity:.0%}; {ncam:.1f} cameras per cluster "
+                  f"({time.time() - t_c:.0f} s)")
+            # new classifier: one row per cluster, started at the cluster's average fingerprint
+            cent = torch.stack([torch.from_numpy(fb[m]).float().mean(0) for m in by_class]).to(device)
+            new_clf = nn.Linear(encoder.dim, C, bias=False).to(device)
+            with torch.no_grad():
+                new_clf.weight.copy_(F.normalize(cent, dim=1))
+            for g in opt.param_groups:
+                g["params"] = [new_clf.weight if p is classifier.weight else p for p in g["params"]]
+            opt.state.pop(classifier.weight, None)
+            params = [new_clf.weight if p is classifier.weight else p for p in params]
+            classifier = new_clf
         sums, t_epoch = np.zeros(6), time.time()
         nxt = prefetch.submit(load_batch)
         for step in range(steps):
             f_cpu, m_cpu, y, ycam, tix = nxt.result()
             if step + 1 < steps:
                 nxt = prefetch.submit(load_batch)
-            frames, masks = f_cpu.to(device, non_blocking=True), m_cpu.to(device, non_blocking=True)
+            frames = f_cpu.to(device, non_blocking=True)
+            masks = fit_masks(m_cpu.to(device, non_blocking=True), frames)
             y, ycam = y.to(device), ycam.to(device)
-            x = augment_once(frames, tuple(args.scale), masks, **aug)                  # [B * frames, 3, 128, 64]
+            x = augment_once(frames, tuple(args.scale), masks, out_size=(H, W), **aug)   # [B * frames, 3, H, W]
             if args.erase_p > 0:
                 x = random_erase(x, args.erase_p)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
@@ -427,7 +505,7 @@ def main():
         for i in range(0, len(hr["pid"]), 64):
             j = min(len(hr["pid"]), i + 64)
             fr = torch.from_numpy(np.array(hr["frames"][i * Ts:j * Ts])).to(device).float() / 255
-            x = normalise(F.interpolate(fr, size=(128, 64), mode="area"))
+            x = normalise(fr if args.hr else F.interpolate(fr, size=(128, 64), mode="area"))
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 views = [x, torch.flip(x, dims=[-1])] if flip else [x]
                 f = 0

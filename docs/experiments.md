@@ -283,7 +283,9 @@ Baseline: web-cut-out v2 Temporal LeJEPA + full label recipe, validation mAP 74.
 - **Date:** 2026-12-07
 - **Result (no labels):** best validation mAP 40.9 (epoch 22) vs 39.7; test 32.2 / 20.0; camera classifier ended at 18% (commonest camera 23%)
 - **Result (labels, 525):** validation 74.4 / 74.9 (mean 74.65); test 65.4/52.8 and 64.1/52.2; probe 59% / 56%
-- **Interpretation:** 0.15 below the pass mark -> third seed (seed 2) per the plan's borderline rule; result pending
+- **Third seed (seed 2):** validation 74.2 (epoch 30); test 64.7/52.5, extras+rr 66.4/62.1; probe 60%
+- **Interpretation:** fails. Three-seed mean 74.5 (74.4 / 74.9 / 74.2), below 74.8. Pretraining did hide the camera
+  (classifier 18%), but the label stage's own camera loss already does that job, so the start gains nothing measurable
 
 ## EXP-045 (E4, step 1) - Teacher fingerprints for distillation
 - **Date:** 2026-12-07
@@ -295,3 +297,31 @@ Baseline: web-cut-out v2 Temporal LeJEPA + full label recipe, validation mAP 74.
 - In order 83.2 / 75.0; reversed 82.6 / 74.8; 2-frame pairs shuffled 82.7 / 74.2; all 16 frames shuffled 81.5 / 72.8 (Rank-1 / mAP)
 - **Interpretation:** order barely matters (pairs shuffled -0.5 Rank-1): ViT-L recognises people almost entirely by appearance.
   The full shuffle costs a little more because it also breaks the 2-frame tubes V-JEPA embeds together
+
+## Smoke tests (2026-12-07)
+- smoke_e1e4: all of E1-E4 on together, 2 epochs, final test with extras + re-ranking ran (val 52.9 after 2 epochs); distillation term about 1.9 at epoch 1 vs ID 6.3
+- smoke_resume: 2 short pretraining epochs, then --resume continued at epoch 3 with the saved best score
+
+## EXP-047 (E1) - Attention pooling over frames (--pool attn)
+- **Date:** 2026-12-07
+- **Result:** validation 74.5 / 75.2 (mean 74.85; epochs 28 / 20); test 62.4/49.9 and 60.9/49.0; extras+rr 62.9/58.2 and 61.6/57.2; probe 53% / 51%
+- **Interpretation:** passes the rule by 0.05. Test is below the baseline (64.1/51.2) on both seeds, which the rule ignores but the
+  combination stage must re-check with two seeds before it goes into the final recipe
+- Note: second power cut of the day during the E2 seed-1 run; E2 seed 1 rerun from scratch
+
+## EXP-048 (E2) - Triplet positives from other cameras only (--pos-other-cam)
+- **Date:** 2026-12-07
+- **Result:** validation 74.3 / 74.8 (mean 74.55); test 60.9/49.2 and 62.9/49.9; extras+rr 61.3/57.0 and 64.0/59.0; probe 58% / 56%
+- **Interpretation:** borderline (within 0.3 of 74.8) -> third seed
+
+## EXP-049 (E3) - Memory of 2,048 earlier fingerprints as extra negatives (--neg-memory 2048)
+- **Date:** 2026-12-07
+- **Result:** validation 73.7 / 73.7; test 62.4/50.3 and 62.6/50.0; extras+rr 64.4/60.0 and 64.5/58.6; probe 61% / 61%
+- **Interpretation:** fails. The remembered fingerprints come from older versions of the encoder, so the "hardest" negatives
+  in memory are partly stale; the label stage has only 55 steps per epoch, so the encoder changes a lot between them
+
+## EXP-045 (E4, step 2) - Distillation from V-JEPA ViT-B (--distill, weight 10)
+- **Date:** 2026-12-07
+- **Result:** validation 73.6 / 74.3 (mean 73.95); test 61.4/48.1 and 61.7/48.9; extras+rr 61.7/56.9 and 62.6/57.8; probe 53% / 52%
+- **Interpretation:** fails. The student moved towards the teacher's camera-blindness (probe 52-53% vs 48-62%), but copying
+  how a 86M-parameter model arranges people did not make the 5.5M model better at telling them apart

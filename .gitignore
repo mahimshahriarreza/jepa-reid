@@ -4,8 +4,8 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Datasets and training outputs (too large for Git)
-data/
-outputs/
+/data/
+/outputs/
 *.pt
 *.pth
 *.ckpt

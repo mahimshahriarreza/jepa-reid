@@ -48,7 +48,7 @@ import torch.nn.functional as F
 
 from jepa_reid.data.gpu_augment import augment_once
 from jepa_reid.data.ilidsvid import MEAN
-from jepa_reid.data.mars import CombinedRows, load_cache, load_split, train_frame_rows
+from jepa_reid.data.mars import CombinedRows, fit_masks, load_cache, load_eval_cache, load_split, make_encoder, train_frame_rows
 from jepa_reid.eval.features import effective_rank
 from jepa_reid.eval.mars_eval import describe, fingerprints, score
 from jepa_reid.losses import SIGReg
@@ -95,6 +95,12 @@ def get_args():
     # EXP-043 (E6): camera-adversarial loss during pretraining. Camera numbers come with the footage (no identity labels):
     # a small classifier guesses each MARS clip's camera through a gradient-reversal layer, so the encoder learns to hide it.
     p.add_argument("--cam-adv", type=float, default=0.0, help="weight of the camera-adversarial loss (0 = off)")
+    # E7 (EXP-050): also predict the future frames' body parts (horizontal bands of patch tokens, head to feet)
+    p.add_argument("--part-pred", type=int, default=0, help="number of horizontal body bands to predict (0 = off)")
+    p.add_argument("--part-weight", type=float, default=0.5, help="weight of the part-prediction loss")
+    # E9 (EXP-051): full resolution. 256x128 frames with 16x16 patches (same 128 tokens as 128x64 with 8x8 patches)
+    p.add_argument("--hr", action="store_true", help="train and evaluate on the full-resolution 256x128 frames")
+    p.add_argument("--grad-ckpt", action="store_true", help="gradient checkpointing (less GPU memory, ~30%% slower)")
     p.add_argument("--resume", action="store_true",
                    help="continue an interrupted run (same --name and settings) from its last finished epoch")
     return p.parse_args()
@@ -135,19 +141,24 @@ def clip_starts(cache, pids, window):
                            for s, n in zip(cache["start"][keep], cache["length"][keep])])
 
 
-def web_cutout_small(frames_u8, masks_u8):
-    """Web frames [N, 3, 256, 128] + masks [N, 1, 128, 64] (uint8, on GPU) -> 128x64 cut-outs on flat grey, uint8."""
-    x = F.interpolate(frames_u8.float() / 255.0, size=masks_u8.shape[-2:], mode="area")
-    m = masks_u8.float() / 255.0
+def web_cutout_small(frames_u8, masks_u8, size=None):
+    """Web frames [N, 3, 256, 128] + masks [N, 1, 128, 64] (uint8, on GPU) -> cut-outs on flat grey at `size`
+    (default the masks' 128x64), uint8."""
+    size = size or tuple(masks_u8.shape[-2:])
+    x = F.interpolate(frames_u8.float() / 255.0, size=size, mode="area")
+    m = F.interpolate(masks_u8.float() / 255.0, size=size, mode="bilinear", align_corners=False)
     grey = torch.tensor(MEAN, device=x.device).view(1, 3, 1, 1)
     return ((x * m + grey * (1 - m)) * 255).round().to(torch.uint8)
 
 
-def web_cutout_v2(frames_u8, masks_u8, max_edge=2):
+def web_cutout_v2(frames_u8, masks_u8, max_edge=2, size=None):
     """Web frames [N, 3, 256, 128] + masks [N, 1, 128, 64] -> 128x64 cut-outs, per frame: outline grown/shrunk by up
     to max_edge pixels, empty area filled with grey (40%), a random flat colour (30%) or smooth noise (30%). uint8."""
-    x = F.interpolate(frames_u8.float() / 255.0, size=masks_u8.shape[-2:], mode="area")
-    m = masks_u8.float() / 255.0
+    size = size or tuple(masks_u8.shape[-2:])
+    x = F.interpolate(frames_u8.float() / 255.0, size=size, mode="area")
+    m = F.interpolate(masks_u8.float() / 255.0, size=size, mode="bilinear", align_corners=False)
+    if size != tuple(masks_u8.shape[-2:]):
+        max_edge *= size[0] // masks_u8.shape[-2]          # same outline change, measured in 128x64 pixels
     N, dev = len(x), x.device
     k = torch.randint(-max_edge, max_edge + 1, (N,), device=dev)
     grown = F.max_pool2d(m, 2 * max_edge + 1, stride=1, padding=max_edge)
@@ -175,9 +186,12 @@ def random_erase(x, p=0.5, area=(0.02, 0.6)):
     return x
 
 
-def evaluate_all(encoder, val, test):
+def evaluate_all(encoder, val, test, with_test=True):
     encoder.eval()
     rv = score(fingerprints(encoder, val["frames"], len(val["pid"])), val["pid"], val["cam"], grouping=False)
+    if not with_test:                    # full resolution: the test set is 18 GB of frames, so it is scored at the end
+        encoder.train()
+        return rv, None, None
     ft = fingerprints(encoder, test["frames"], len(test["pid"]))
     rt = score(ft, test["pid"], test["cam"], test["is_query"])
     encoder.train()
@@ -194,8 +208,11 @@ def main():
     (out / "config.json").write_text(json.dumps(vars(args), indent=2))
 
     # ---- data
-    train = load_cache(args.root, "train")
-    val, test = load_cache(args.root, "val"), load_cache(args.root, "test")
+    train = load_cache(args.root, "train", "cache_hr" if args.hr else "cache")   # hr: masks still come from 128x64
+    val, test = load_eval_cache(args.root, "val", args.hr), load_eval_cache(args.root, "test", args.hr)
+    H, W = (256, 128) if args.hr else (128, 64)
+    if args.hr:
+        print("E9 full resolution: 256x128 frames, 16x16 patches")
     split = load_split(args.root)
     window = args.n_ctx + args.n_tgt
     starts = clip_starts(train, split["train_pids"], window)
@@ -203,6 +220,7 @@ def main():
     total_tr = np.isin(train["pid"], split["train_pids"]).sum()
     # Same number of steps per epoch as the baseline (same compute, fair comparison)
     steps = len(train_frame_rows(train, split["train_pids"])) // args.baseline_batch
+    full_steps = steps
     if args.max_steps:
         steps = min(steps, args.max_steps)
     use_masks = args.bg_swap_p > 0
@@ -243,8 +261,12 @@ def main():
         return f, m, rows_of(web, ws, "frames"), rows_of(web, ws, "masks"), cams
 
     # ---- model
-    encoder = (vit_tiny() if args.model == "tiny" else vit_small()).to(device)
-    model = TemporalLeJEPA(encoder, args.n_ctx, args.n_tgt, pred_depth=args.pred_depth).to(device)
+    encoder = make_encoder(args.model, args.hr).to(device)
+    encoder.grad_ckpt = args.grad_ckpt
+    model = TemporalLeJEPA(encoder, args.n_ctx, args.n_tgt, pred_depth=args.pred_depth, n_parts=args.part_pred).to(device)
+    print(f"{args.model} encoder, {sum(p.numel() for p in encoder.parameters()) / 1e6:.1f}M parameters")
+    if args.part_pred:
+        print(f"E7 body-part prediction: {args.part_pred} horizontal bands per frame, weight {args.part_weight}")
     sigreg = SIGReg().to(device)
     cam_clf = nn.Sequential(nn.Linear(encoder.dim, 256), nn.ReLU(), nn.Linear(256, len(cam_ids))).to(device)
     params = list(model.parameters()) + (list(cam_clf.parameters()) if args.cam_adv > 0 else [])
@@ -258,7 +280,7 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: (s + 1) / warm if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, total - warm))))
 
-    cols = ["epoch", "loss", "prediction", "copy_baseline", "sigreg", "xframe", "cam_acc", "lr",
+    cols = ["epoch", "loss", "prediction", "copy_baseline", "sigreg", "xframe", "cam_acc", "parts", "lr",
             "val_rank1", "val_mAP", "val_rank1_camnorm", "val_mAP_camnorm",
             "test_rank1", "test_rank5", "test_mAP", "test_rank1_camnorm", "test_rank5_camnorm", "test_mAP_camnorm",
             "test_nn_same_cam", "test_nn_same_cam_camnorm", "nn_same_cam_chance", "eff_rank", "seconds"]
@@ -281,13 +303,14 @@ def main():
         log.writeheader()
 
     def do_eval(epoch, row):
-        rv, rt, er = evaluate_all(encoder, val, test)
+        rv, rt, er = evaluate_all(encoder, val, test, with_test=not args.hr)
         row.update({f"val_{k}": rv[k] for k in ("rank1", "mAP", "rank1_camnorm", "mAP_camnorm")})
-        row.update({f"test_{k}": rt[k] for k in ("rank1", "rank5", "mAP", "rank1_camnorm", "rank5_camnorm",
-                                                 "mAP_camnorm", "nn_same_cam", "nn_same_cam_camnorm")})
-        row.update(nn_same_cam_chance=rt["nn_same_cam_chance"], eff_rank=er)
         print("   " + describe("val ", rv))
-        print("   " + describe("test", rt) + f"  eff.rank {er:.0f}")
+        if rt is not None:
+            row.update({f"test_{k}": rt[k] for k in ("rank1", "rank5", "mAP", "rank1_camnorm", "rank5_camnorm",
+                                                     "mAP_camnorm", "nn_same_cam", "nn_same_cam_camnorm")})
+            row.update(nn_same_cam_chance=rt["nn_same_cam_chance"], eff_rank=er)
+            print("   " + describe("test", rt) + f"  eff.rank {er:.0f}")
         for suffix, fname in (("", "best_val.pt"), ("_camnorm", "best_val_camnorm.pt")):
             if rv["mAP" + suffix] > best[suffix]:
                 best[suffix] = rv["mAP" + suffix]
@@ -309,33 +332,41 @@ def main():
     start = time.time()
     prefetch = ThreadPoolExecutor(max_workers=1)
     for epoch in range(first_epoch, args.epochs + 1):
-        sums = torch.zeros(6, device=device)
+        sums = torch.zeros(7, device=device)
         nxt = prefetch.submit(load_batch)
         for step in range(steps):
             f_cpu, m_cpu, wf_cpu, wm_cpu, cams_cpu = nxt.result()
             if step + 1 < steps:
                 nxt = prefetch.submit(load_batch)
             frames = f_cpu.to(device, non_blocking=True).view(n_mars, window, *f_cpu.shape[1:])
-            masks = m_cpu.to(device, non_blocking=True).view(n_mars, window, *m_cpu.shape[1:]) if use_masks else None
+            masks = fit_masks(m_cpu.to(device, non_blocking=True), f_cpu).view(n_mars, window, 1, *frames.shape[-2:]) \
+                if use_masks else None
             c, t = args.n_ctx, args.n_tgt
             ctx = augment_once(frames[:, :c].flatten(0, 1), tuple(args.global_scale),
-                               masks[:, :c].flatten(0, 1) if use_masks else None, **aug).view(n_mars, c, 3, 128, 64)
+                               masks[:, :c].flatten(0, 1) if use_masks else None, out_size=(H, W), **aug).view(n_mars, c, 3, H, W)
             tgt = augment_once(frames[:, c:].flatten(0, 1), tuple(args.local_scale),
-                               masks[:, c:].flatten(0, 1) if use_masks else None, **aug).view(n_mars, t, 3, 128, 64)
+                               masks[:, c:].flatten(0, 1) if use_masks else None, out_size=(H, W), **aug).view(n_mars, t, 3, H, W)
             if n_web:                                   # cut-outs: no background to swap
                 cut = web_cutout_v2 if v2 else web_cutout_small
-                wf = cut(wf_cpu.to(device, non_blocking=True), wm_cpu.to(device, non_blocking=True))
+                wf = cut(wf_cpu.to(device, non_blocking=True), wm_cpu.to(device, non_blocking=True), size=(H, W))
                 wf = wf.view(n_web, window, *wf.shape[1:])
-                waug = dict(aug, bg_swap_p=0.0)
-                wctx = augment_once(wf[:, :c].flatten(0, 1), tuple(args.global_scale), None, **waug).view(n_web, c, 3, 128, 64)
-                wtgt = augment_once(wf[:, c:].flatten(0, 1), tuple(args.local_scale), None, **waug).view(n_web, t, 3, 128, 64)
+                waug = dict(aug, bg_swap_p=0.0, out_size=(H, W))
+                wctx = augment_once(wf[:, :c].flatten(0, 1), tuple(args.global_scale), None, **waug).view(n_web, c, 3, H, W)
+                wtgt = augment_once(wf[:, c:].flatten(0, 1), tuple(args.local_scale), None, **waug).view(n_web, t, 3, H, W)
                 ctx, tgt = torch.cat([ctx, wctx]), torch.cat([tgt, wtgt])
             if v2:                                       # strong erasing on the past frames only
                 ctx = random_erase(ctx.flatten(0, 1)).view_as(ctx)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                z_ctx, z_tgt, pred, emb = model(ctx, tgt, return_emb=True)
+                if args.part_pred:
+                    z_ctx, z_tgt, pred, emb, zp_ctx, zp_tgt, pred_p = model.forward_parts(ctx, tgt)
+                else:
+                    z_ctx, z_tgt, pred, emb = model(ctx, tgt, return_emb=True)
             loss, prd, reg, copy = temporal_loss(z_ctx, z_tgt, pred, sigreg, args.lam)
-            xfr = cam_acc = torch.zeros((), device=device)
+            xfr = cam_acc = prt = torch.zeros((), device=device)
+            if args.part_pred:                           # E7: predict the future frames' body bands too
+                prt = (pred_p.float() - zp_tgt.float()).pow(2).mean()
+                preg = sigreg(torch.cat([zp_ctx, zp_tgt], dim=1).flatten(0, 1).float())
+                loss = loss + args.part_weight * ((1 - args.lam) * prt + args.lam * preg)
             if args.xframe_weight > 0:                   # E5: every frame agrees with the mean of the past frames
                 zc, zt = z_ctx.float(), z_tgt.float()
                 centre = zc.mean(dim=1, keepdim=True)
@@ -354,17 +385,25 @@ def main():
             loss.backward()
             opt.step()
             sched.step()
-            sums += torch.stack([loss.detach(), prd.detach(), copy, reg.detach(), xfr.detach(), cam_acc.detach()])
+            sums += torch.stack([loss.detach(), prd.detach(), copy, reg.detach(), xfr.detach(), cam_acc.detach(),
+                                 prt.detach()])
+            if epoch == first_epoch and step == 19:
+                torch.cuda.synchronize()
+                per = (time.time() - start) / 20
+                print(f"  first 20 steps: {per:.2f} s/step -> a full epoch ({full_steps} steps) about {per * full_steps / 60:.0f} "
+                      f"min, {args.epochs} full epochs about {per * full_steps * args.epochs / 3600:.1f} h (plus evaluation); "
+                      f"peak GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
             if step % 500 == 0 and step:
                 print(f"  epoch {epoch} step {step}/{steps} ({time.time() - start:.0f} s)")
 
-        loss_m, prd_m, copy_m, reg_m, xfr_m, cacc_m = (sums / steps).tolist()
+        loss_m, prd_m, copy_m, reg_m, xfr_m, cacc_m, prt_m = (sums / steps).tolist()
         row = {"epoch": epoch, "loss": loss_m, "prediction": prd_m, "copy_baseline": copy_m, "sigreg": reg_m,
-               "xframe": xfr_m, "cam_acc": cacc_m,
+               "xframe": xfr_m, "cam_acc": cacc_m, "parts": prt_m,
                "lr": sched.get_last_lr()[0], "seconds": round(time.time() - start)}
         print(f"epoch {epoch:3d}: loss {loss_m:.4f}  prediction {prd_m:.4f} (copy-the-past {copy_m:.4f})  "
               f"sigreg {reg_m:.3f}" + (f"  cross-frame {xfr_m:.4f}" if args.xframe_weight > 0 else "")
               + (f"  camera classifier {cacc_m:.0%}" if args.cam_adv > 0 else "")
+              + (f"  parts {prt_m:.4f}" if args.part_pred else "")
               + f"  lr {row['lr']:.1e}  ({row['seconds']} s)")
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             do_eval(epoch, row)

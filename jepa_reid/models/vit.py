@@ -12,6 +12,7 @@ frame [3, 128, 64]
 
 import torch
 import torch.nn as nn
+import torch.utils.checkpoint
 import torch.nn.functional as F
 
 
@@ -79,6 +80,7 @@ class ViT(nn.Module):
         self.pos_embed = nn.Parameter(torch.zeros(1, n + 1, dim))  # learned "where am I" tags
         self.blocks = nn.ModuleList([Block(dim, num_heads) for _ in range(depth)])
         self.norm = nn.LayerNorm(dim)
+        self.grad_ckpt = False     # True: recompute each block's activations during backward (less GPU memory, ~30% slower)
         self._init_weights()
 
     def _init_weights(self):
@@ -101,7 +103,10 @@ class ViT(nn.Module):
         x = torch.cat([self.cls_token.expand(B, -1, -1), x], dim=1)
         x = x + self.pos_embed
         for blk in self.blocks:
-            x = blk(x)
+            if self.grad_ckpt and self.training and torch.is_grad_enabled():
+                x = torch.utils.checkpoint.checkpoint(blk, x, use_reentrant=False)
+            else:
+                x = blk(x)
         x = self.norm(x)
         if return_patches:
             return x[:, 0], x[:, 1:]
