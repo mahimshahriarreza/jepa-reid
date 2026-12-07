@@ -1,0 +1,18 @@
+# Python packages used by the code (versions are the ones the results were produced with).
+# Install PyTorch with CUDA first, from https://pytorch.org (pick your CUDA version), then: pip install -r requirements.txt
+torch==2.15.0
+torchvision==0.29.2
+numpy==2.4.6
+scipy==1.17.1
+matplotlib==3.11.2
+pillow==13.0.0
+opencv-python==5.0.0.93
+
+# Only for the website export and packing (scripts/export_site_data.py, scripts/pack_site.py)
+onnx==1.23.2
+onnxruntime-gpu==1.31.1
+cryptography==50.0.2
+
+# Only for downloading LUPerson videos (scripts/download_luperson.py); also needs the Deno runtime
+# yt-dlp[default]
+# imageio-ffmpeg

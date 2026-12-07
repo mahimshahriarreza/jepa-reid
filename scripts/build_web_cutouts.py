@@ -46,7 +46,7 @@ import torch.nn.functional as F
 
 from jepa_reid.data.gpu_augment import normalise
 from jepa_reid.data.mars import H, H_HR, W, W_HR
-from jepa_reid.demo.tracking import iou_matrix
+from jepa_reid.data.boxes import iou_matrix
 
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
 HEADER_BYTES = 128          # fixed .npy header size, so the row count can be filled in at the end
@@ -106,7 +106,7 @@ def read_frames(kind, path, step):
 
 # ----------------------------------------------------------------------------- crops and filters
 def crop_person(frame, box, pad=0.05):
-    """Same as the demo's crop: widen the box to 2:1 (height:width), crop, resize to 256 x 128."""
+    """Widen the box to 2:1 (height:width), crop, resize to 256 x 128."""
     x1, y1, x2, y2 = [float(v) for v in box]
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     h, w = (y2 - y1) * (1 + pad), (x2 - x1) * (1 + pad)

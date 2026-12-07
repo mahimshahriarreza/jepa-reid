@@ -1,7 +1,7 @@
 /* What's next: the ten improvement experiments (Dec 7-10), why each one, what it does, and how it went.
    To update a result: change its `status` ("planned" | "running" | "passed" | "failed" | "done") and fill `result`. */
 window.NextPage = (() => {
-  const UPDATED = "Dec 7, 2026";
+  const UPDATED = "Dec 8, 2026";
   const BASELINE = 74.3, PASS = 74.8;
 
   const GROUPS = [
@@ -23,19 +23,19 @@ window.NextPage = (() => {
     { id: "E7", group: "pre", title: "Predict body parts", cost: "pretraining + 2 label runs, about 3.5 hours",
       why: "The predictor sees one summary per frame. Small details such as a bag strap or the colour of shoes can get lost in a summary, yet they look the same on every camera.",
       idea: "Also predict four bands of the body (head, torso, legs, feet) in the future frames. To do that, the model has to describe each part of the person separately.",
-      status: "planned", result: "" },
+      status: "passed", result: "Passed clearly: 75.5 and 75.2, an average of 75.35 against the 74.8 mark, and the test set agrees (mAP 54.3 and 53.4, against 51.2 and 49.4). Oddly, it was worse before labels (36.7 against 39.7). Predicting body parts makes the model keep small details in its patch tokens; the label-free score cannot see them, but the label stage can use them." },
     { id: "E9", group: "pre", title: "Bigger model, sharper pictures", cost: "pretraining + 2 label runs, about 10 hours",
       why: "Fine-tuned with the same recipe, ViT-L beat ViT-B by 4 mAP: a bigger model helps once it is trained well. Our ViT-Tiny reads 128×64 pictures.",
       idea: "ViT-Small (22 million numbers, four times Tiny) reading the full 256×128 pictures in 16×16 squares. It gets the same number of pieces per picture, but each piece shows twice the detail.",
-      status: "planned", result: "" },
+      status: "failed", result: "A model four times bigger reading pictures with four times the pixels scored 74.1 and 73.8, below the 74.3 we started from. It learned the camera more strongly (the camera probe rose to 70%) and, with only 525 people to learn from, peaked early and then slipped. More detail helped when the training task asked for it (E7), not from size alone." },
     { id: "E1", group: "lab", title: "Weight the frames", cost: "2 label runs, about 25 minutes",
       why: "A clip's fingerprint is a plain average of its frames, so a blurry frame or one where someone walks in front counts as much as a sharp one.",
       idea: "A small extra layer gives every frame a score and averages with those weights, so clear frames count more.",
-      status: "passed", result: "Passed by a hair: 74.5 and 75.2, an average of 74.85 against 74.8. On the test set it scored a little lower than the plain average, so it must hold up again when the winners are combined." },
+      status: "failed", result: "The first two runs scored 74.5 and 75.2, just over the pass mark. A third run scored 73.5, so the three runs average 74.4, under the 74.8 mark: the first two were a lucky draw. Stacked on top of E7 it also made things worse (74.15 against 75.35)." },
     { id: "E2", group: "lab", title: "Positives from other cameras", cost: "2 label runs, about 25 minutes",
       why: "The triplet rule picks the least similar clip of the same person. That clip is often from the same camera, where a matching background makes it too easy.",
       idea: "Only count clips of the same person <b>from other cameras</b> as positives, so the rule always asks the real question: is this the same person on a different camera?",
-      status: "running", result: "74.3 and 74.8, an average of 74.55: close enough to the pass mark that a third run decides." },
+      status: "failed", result: "Three runs scored 74.3, 74.8 and 74.5, an average of 74.53, under the pass mark. The camera loss and erasing already push the model to match people across cameras, so insisting on it in the triplet added nothing." },
     { id: "E3", group: "lab", title: "A memory of look-alikes", cost: "2 label runs, about 25 minutes",
       why: "Going from 8 to 32 people per step was V-JEPA's best late gain: more people means a real look-alike is more often in the batch. Our GPU cannot hold many more.",
       idea: "Keep the 2,048 most recent fingerprints from earlier batches and use them as extra \"different person\" examples. Look-alikes show up far more often, at almost no memory cost.",
@@ -47,7 +47,7 @@ window.NextPage = (() => {
     { id: "E8", group: "none", title: "Pseudo-identities", cost: "1 run + 2 label runs, about 1.5 hours",
       why: "Our best trick without labels (36.1% Rank-1) used pairs of clips on different cameras that chose each other as best match. The most confident half of those pairs were 93% right.",
       idea: "Group all training clips into \"probably the same person\" clusters, train as if those groups were real names, and regroup every few epochs as the model gets better. If it works, fewer real labels are needed.",
-      status: "planned", result: "" },
+      status: "failed", result: "Without a single identity label, grouping lifted validation mAP from 39.7 to 55.1 and test Rank-1 from 29.6 to 46.0 (our earlier pseudo-pair method reached 36.1): our best label-free result. But as a starting point for the label stage it scored 72.2 and 73.1, below 74.3. The groups are only about half pure, so they taught the model to merge people who look alike, which is exactly what labels then have to undo." },
     { id: "E10", group: "check", title: "Does V-JEPA use motion?", cost: "1 test, about 15 minutes",
       why: "An open question from the report's limits: V-JEPA reads 16 frames in order, but we never checked whether the order matters to it.",
       idea: "Score V-JEPA ViT-L with its frames in the right order and again shuffled. If the score barely moves, it recognises people by appearance alone.",

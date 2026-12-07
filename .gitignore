@@ -30,3 +30,8 @@ jepa-reid-site/
 cookies*.txt
 *.onnx
 *.enc
+
+# Packaging leftovers and local-only folders
+*.egg-info/
+paper/
+_to_delete/

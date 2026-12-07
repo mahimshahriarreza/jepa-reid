@@ -9,7 +9,7 @@ Checkpoints: last.pt, best_val.pt (best validation mAP, as is), best_val_camnorm
 (best validation mAP, camera-normalised). At the end, both "best" checkpoints are scored on
 test: those are the honest final results (chosen without looking at test).
 
-Optional --web <cache[,cache]>: also train on unlabelled person CUT-OUTS (web, MEVID, ...), exactly as
+Optional --web <cache[,cache]>: also train on unlabelled person CUT-OUTS (web video), exactly as
 train_temporal_mars.py does: cut-out pictures replace part of each step's MARS pictures (capped by --web-max-frac),
 so steps, pictures per step and epochs stay the same; the blurriest pieces are skipped (--min-sharp). With
 --recipe v2 the colour recipe, the strong erasing (on the big views, like the temporal model's past frames) and the
@@ -17,7 +17,6 @@ varied cut-out outline/fill are the same as Temporal LeJEPA's v2, so the two obj
 
 Run from the project root (jepa-reid):
     python scripts/train_mars.py --name mars_lejepa_tiny
-    python scripts/train_mars.py --name mars_lejepa_tiny_mevid_v2 --web web_cutouts,web_mevid --recipe v2 --web-max-frac 0.34
 """
 
 import argparse

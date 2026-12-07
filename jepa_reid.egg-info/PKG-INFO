@@ -1,5 +1,0 @@
-Metadata-Version: 2.4
-Name: jepa_reid
-Version: 0.1.0
-Summary: Temporal LeJEPA for video person re-identification
-Requires-Python: >=3.11

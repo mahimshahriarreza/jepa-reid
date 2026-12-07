@@ -1,5 +1,8 @@
 # Experiment Log
 
+> Full research log, in the order things were tried. A few entries describe a side experiment with MEVID cut-outs;
+> its data builder is not part of the released code, and MEVID results are not used in the paper or the website.
+
 One entry per run, including failed runs. Template:
 
 ## EXP-000 – <short name>
@@ -307,12 +310,16 @@ Baseline: web-cut-out v2 Temporal LeJEPA + full label recipe, validation mAP 74.
 - **Result:** validation 74.5 / 75.2 (mean 74.85; epochs 28 / 20); test 62.4/49.9 and 60.9/49.0; extras+rr 62.9/58.2 and 61.6/57.2; probe 53% / 51%
 - **Interpretation:** passes the rule by 0.05. Test is below the baseline (64.1/51.2) on both seeds, which the rule ignores but the
   combination stage must re-check with two seeds before it goes into the final recipe
+- **Third seed (seed 2, run as a check):** validation 73.5 (epoch 32); test 61.6/49.0, extras+rr 63.2/58.3. Three-seed mean
+  74.4 -> E1 no longer passes; the first two seeds were a lucky draw
 - Note: second power cut of the day during the E2 seed-1 run; E2 seed 1 rerun from scratch
 
 ## EXP-048 (E2) - Triplet positives from other cameras only (--pos-other-cam)
 - **Date:** 2026-12-07
 - **Result:** validation 74.3 / 74.8 (mean 74.55); test 60.9/49.2 and 62.9/49.9; extras+rr 61.3/57.0 and 64.0/59.0; probe 58% / 56%
-- **Interpretation:** borderline (within 0.3 of 74.8) -> third seed
+- **Third seed (seed 2):** validation 74.5 (epoch 32); test 63.0/49.8, extras+rr 63.5/59.5; probe 54%
+- **Interpretation:** fails. Three-seed mean 74.53 (74.3 / 74.8 / 74.5). Insisting on other-camera positives removes the
+  easy same-camera pairs, but the camera loss and erasing already push the model across cameras
 
 ## EXP-049 (E3) - Memory of 2,048 earlier fingerprints as extra negatives (--neg-memory 2048)
 - **Date:** 2026-12-07
@@ -325,3 +332,65 @@ Baseline: web-cut-out v2 Temporal LeJEPA + full label recipe, validation mAP 74.
 - **Result:** validation 73.6 / 74.3 (mean 73.95); test 61.4/48.1 and 61.7/48.9; extras+rr 61.7/56.9 and 62.6/57.8; probe 53% / 52%
 - **Interpretation:** fails. The student moved towards the teacher's camera-blindness (probe 52-53% vs 48-62%), but copying
   how a 86M-parameter model arranges people did not make the 5.5M model better at telling them apart
+
+## EXP-052 (E8) - Cross-camera pseudo-identities without labels (--pseudo)
+- **Date:** 2026-12-07
+- **Setup:** start from the web-cut-out v2 Temporal LeJEPA (label-free, validation 39.7). Every 5 epochs: fingerprint all 7,040
+  training tracklets, camera-normalise, k-reciprocal (Jaccard) distance, DBSCAN (min 3); the clusters replace person labels for
+  the ID loss and triplet; camera loss, erasing and everything else as in the label recipe. True labels only print cluster purity
+- **eps 0.6:** 227-317 clusters from 6,542-7,000 tracklets (525 real people), purity 41% -> 54%; best validation 55.1 (epoch 40);
+  test 46.0 / 31.2, re-ranked 45.5 / 36.0, extras+rr 45.9 / 36.2
+- **eps 0.5:** 395-438 clusters, purity 60-63%; best validation 54.7 (epoch 30); test 45.4 / 30.4, extras+rr 44.7 / 35.0
+- **Choice:** eps 0.6 (higher validation mAP; purity is never used to choose)
+- **Interpretation:** the best label-free result of the project by far (validation 39.7 -> 55.1; test 29.6/18.5 -> 46.0/31.2; the earlier
+  pseudo-pair method, EXP-013, reached Rank-1 36.1 from an older start). Clusters are about half pure, yet training on them still helps: a cluster that merges two
+  similar-looking people still teaches the model to ignore camera and background. 
+- **Label runs from this start (525):** validation 72.2 / 73.1 (mean 72.65; epochs 14 / 26); test 58.3/45.9 and
+  59.8/47.5; extras+rr 59.1/52.8 and 61.1/56.2; probe 54% / 52%
+- **Verdict:** fails as a starting point for labels, despite the much better label-free start (66.4 already at label epoch 2).
+  Half-pure clusters taught the model to merge similar-looking people, the fine distinctions the label stage needs
+
+## Smoke tests, round 2 (2026-12-07)
+- E7 (--part-pred 4): 9.4 GB, 0.26 s/step -> about 3.5 h for 30 epochs
+- E9 (--model small --hr): 17.0 GB on a 16 GB card -> Windows spilled into system memory, 30 s/step (14 h per epoch).
+  First smoke run of E7 and E9 had crashed on a line-order bug in web_cutout_v2 (fixed). Retest with --grad-ckpt queued
+- E9 label stage (--hr): 12.2 GB, 0.34 s/step, works
+
+## EXP-050 (E7) - Predict body parts in pretraining (--part-pred 4, weight 0.5)
+- **Date:** 2026-12-07
+- **Change:** besides the 4 future frame summaries, the model predicts 4 horizontal bands (head to feet) of patch tokens of every
+  future frame, with its own projector, predictor and SIGReg
+- **Result (no labels):** best validation 36.7 (epoch 16) vs 39.7; test 26.4 / 16.4 vs 29.6 / 18.5; 2.95 h
+- **Result (labels, 525):** validation 75.5 / 75.2 (mean 75.35; epochs 46 / 38); test 65.7/54.3 and 65.4/53.4 (baseline 64.1/51.2,
+  62.2/49.4); re-ranked 66.8/62.4 and 66.5/61.9; extras+rr 67.7/62.9 and 66.1/61.6 (baseline 65.4/60.2, 61.5/57.8); probe 53% / 55%
+- **Interpretation:** passes, by 0.55 above the mark, and test agrees (+3.1 mAP on average), the first idea of the week where it
+  does. Worse without labels, better with them: the opposite of E5, E6 and E8. Predicting body bands makes the patch tokens carry
+  local detail (a bag strap, shoe colour); the label-free score reads only the summary token, which loses a little, but the label
+  stage can pull that detail into the fingerprint. Supports the view that detail, not the training objective, limits the Tiny model
+
+## EXP-053 - Label-stage stack: E7 pretraining + E1 attention pooling
+- **Date:** 2026-12-07
+- **Result:** validation 73.8 / 74.5 (mean 74.15) vs E7 alone 75.35; test 64.5/52.4 and 62.9/51.7 vs 65.7/54.3 and 65.4/53.4;
+  extras+rr 64.9/60.2 and 64.4/59.8
+- **Interpretation:** attention pooling makes E7 worse, consistent with E1's third seed. Label-stage layer: nothing is added;
+  E7 with the plain recipe is the candidate final model (unless E9 changes the backbone)
+
+## EXP-051 (E9) - ViT-Small at full resolution (--model small --hr --grad-ckpt)
+- **Date:** 2026-12-07/08
+- **Change:** ViT-Small (21.6M) on 256x128 frames with 16x16 patches (same 128 tokens as Tiny at 128x64); recipe otherwise the
+  web-cut-out v2 one; gradient checkpointing (without it: 17.0 GB on a 16 GB card, 30 s/step). 7.4 h pretraining
+- **Result (no labels):** best validation 40.1 (epoch 20) vs 39.7; test 30.9 / 18.8 vs 29.6 / 18.5; NN same camera 84%
+- **Result (labels, 525, --hr):** validation 74.1 / 73.8 (mean 73.95; epochs 24 / 18); test 61.9/49.7 and 63.3/50.2;
+  extras+rr 64.7/60.0 and 64.3/59.2; camera probe 70% / 69% (Tiny 48-62%)
+- **Interpretation:** fails. Four times the parameters and four times the pixels gave the same label-free score and a slightly
+  worse label stage. The bigger model learns the camera more strongly (probe 70%), and with 525 people it peaks early and then
+  declines (seed 1: 73.8 at epoch 18, 71.3 at epoch 58). Caveat: the label recipe (learning rate, epochs) was tuned for Tiny and
+  kept unchanged by the one-change rule. More detail helped when it came from the training task (E7), not from size alone
+
+## EXP-054 - Final Temporal LeJEPA: cut-outs v2 + body-part prediction, all 625 people
+- **Date:** 2026-12-08
+- **Recipe:** E7 pretraining (mars_temporal_tiny_web_v2_parts) + unchanged label stage, --train-all --stop-epoch 42 (mean of the
+  E7 seeds' best epochs, 46 and 38)
+- **Result (test):** 67.8 / 55.7; re-ranked 69.2 / 64.5; extras 67.7 / 55.8; **extras + re-ranked 69.4 / 64.5**;
+  cross-camera 73.8 / 60.7; camera probe 50%
+- **vs previous final (tiny_sup_web_v2_p32_all):** 65.5 / 53.5 plain, 67.9 / 63.0 extras + re-ranked -> replaces it as the headline

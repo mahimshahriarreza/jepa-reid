@@ -1,9 +1,0 @@
-README.md
-pyproject.toml
-jepa_reid/__init__.py
-jepa_reid.egg-info/PKG-INFO
-jepa_reid.egg-info/SOURCES.txt
-jepa_reid.egg-info/dependency_links.txt
-jepa_reid.egg-info/top_level.txt
-jepa_reid/data/__init__.py
-jepa_reid/data/ilidsvid.py
