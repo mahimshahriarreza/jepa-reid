@@ -1,6 +1,6 @@
 # Finding People Again: Temporal LeJEPA and V-JEPA 2.1 for Video Person Re-ID
 
-Course project, Pattern Recognition & Neural Networks (Mahim Shahriar, December 2026).
+Course project, Pattern Recognition & Neural Networks (Mahim Shahriar Reza, December 2026).
 
 Video person re-identification on **MARS**: given a short clip of a person on one camera, rank every clip from the
 other cameras by how likely it is to show the same person. We study joint-embedding predictive architectures (JEPAs),
