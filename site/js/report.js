@@ -42,7 +42,9 @@ window.ReportPage = (() => {
         <div><b>Rank-1</b><span>How often the very first result is the right person.</span></div>
         <div><b>mAP</b><span>Whether <i>all</i> of the person's clips are near the top, not only the first. Stricter.</span></div>
         <div><b>Camera probe</b><span>Our own warning light: a tiny classifier guesses the camera from a fingerprint. Random guessing gets about 17%. High = the fingerprint still "knows" the camera, which is bad.</span></div>
-      </div>` },
+      </div>
+      <h3>The hardware</h3>
+      ${callout("note", "Everything in this report was trained on one consumer graphics card: an <b>NVIDIA GeForce RTX 4080</b> with 16 GB of memory (PyTorch, Windows 11). Pretraining our Temporal LeJEPA takes about 3 hours, one label run about 10 minutes, and fine-tuning V-JEPA ViT-L about 3.3 hours.")}` },
 
     // ------------------------------------------------------------------------------------------------ 2
     { id: 2, short: "Learning without labels", title: "It learned the camera, not the person", kicker: "LeJEPA, our Temporal LeJEPA, and the camera shortcut", c: "var(--mint)",
@@ -161,7 +163,7 @@ window.ReportPage = (() => {
       <h3>The same recipe on the bigger ViT-L</h3>
       <p>Last, we took the finished recipe (last 8 layers, 256×128, erasing, camera loss, 32 people per step, all 625 people,
         35 epochs) and ran it once, unchanged, on <b>V-JEPA 2.1 ViT-L</b>: 300M parameters and 24 layers instead of 87M and 12. Nothing
-        was tuned for it, so the only difference is the model's size. It took about 3 hours on our graphics card.</p>
+        was tuned for it, so the only difference is the model's size. It took about 3 hours on our RTX 4080.</p>
       ${figure("4.5", "ViT-B vs ViT-L, same recipe (all 625 people)", table({ head: ["Model", "1 clip", "Extras", "Extras + re-ranked", "Camera probe"], rows: [
         ["V-JEPA ViT-B (87M)", "80.9 / 70.7", "81.6 / 71.9", "83.9 / 81.9", "43%"],
         ["<b>V-JEPA ViT-L (300M)</b>", "<b>83.2 / 75.0</b>", "<b>83.2 / 76.0</b>", "<b>84.5 / 83.8</b>", "44%"]], hi: [1] }),
