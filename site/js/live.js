@@ -232,10 +232,18 @@ window.LiveTool = (() => {
       const e = await embed(sess, masked());
       const r = search(meanUnit(e.all, e.D, 0, NF));
       const tag = (f) => (f === 0 ? "—" : "#" + f);
+      const covered = mask.some((v) => v);
+      const s0 = target >= 0 ? r0.sc[target] : 0, s1 = target >= 0 ? r.sc[target] : 0;
+      let note;
+      if (r0.first === 0) note = "This person has no clip on another camera, so there is nothing to find. Try another person.";
+      else if (!covered) note = "Nothing covered yet. Cover the head, torso or legs, or paint on the picture, and watch the rank and the score.";
+      else if (r.first === r0.first) note = `Still found at ${tag(r.first)}: the rest of the person was enough. The match score still dropped by ${Math.max(0, (s0 - s1) * 100).toFixed(0)} points.`;
+      else note = r.first > r0.first ? `Covering that pushed the true match from ${tag(r0.first)} down to ${tag(r.first)}.` : `Oddly, covering that helped: ${tag(r0.first)} → ${tag(r.first)}.`;
       out.innerHTML = `
-        <div class="label">True match</div>
+        <div class="label">True match: rank before → after covering</div>
         <div class="live-rank"><span>${tag(r0.first)}</span><svg class="ic"><use href="#i-arrow"/></svg><b class="${r.first === 1 ? "good" : "badc"}">${tag(r.first)}</b></div>
-        <div class="label">uncovered → covered</div>
+        ${r0.first ? `<div class="live-score label">Match score ${(s0 * 100).toFixed(0)} → ${(s1 * 100).toFixed(0)} <span>(100 = identical)</span></div>` : ""}
+        <p class="live-note">${note}</p>
         <div class="mini-list live-list">${r.top.map((g, i) => `<div class="mini-r ${meta.pid[g] === qp ? "ok" : "bad"}"><div class="ph" data-t="${g}"></div><span>${i + 1}</span></div>`).join("")}</div>`;
       out.querySelectorAll(".ph").forEach(async (p) => { p.innerHTML = `<img src="${await Data.imageURL(`thumbs/${p.dataset.t}.jpg`)}" alt="">`; });
       status(`Ready · running ${where}. Cover something else, or paint on the picture.`);

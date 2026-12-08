@@ -364,6 +364,7 @@ window.LabPage = (() => {
   }
 
   async function mount() {
+    liveKey = null;              // a new page: the live card has to be drawn again, even for the same person and run
     meta = window.META;
     const view = document.getElementById("view");
     if (!meta) { view.querySelector("#l-diagram").innerHTML = `<div class="card soon"><h3>No data yet.</h3></div>`; return; }

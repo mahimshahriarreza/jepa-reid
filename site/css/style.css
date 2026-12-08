@@ -768,3 +768,5 @@ body.busy *, body.busy *::before, body.busy *::after { animation-play-state: pau
 .tbl .tbl-sub { display: block; font-size: 12px; color: var(--ink-2); font-weight: 400; margin-top: 2px; }
 .tbl td:first-child { min-width: 220px; }
 .live .stage-head .live-another { margin-left: auto; align-self: flex-start; white-space: nowrap; }
+.live-score { margin: 2px 0 4px; } .live-score span { opacity: .7; }
+.live-note { font-size: 13px; line-height: 1.4; margin: 4px 0 10px; color: var(--ink-2); max-width: 46ch; }
