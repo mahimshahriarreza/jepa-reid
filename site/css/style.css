@@ -740,3 +740,31 @@ body.busy *, body.busy *::before, body.busy *::after { animation-play-state: pau
 .nx-result { border-left: 4px solid var(--yellow); padding-left: 10px; }
 .nx-cost { margin-top: auto; padding-top: 12px; font: 600 12px var(--mono); color: var(--muted); }
 @media (max-width: 900px) { .nx-grid, .nx-rules { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------------------ GitHub card (sidebar) and the paper card */
+.gh-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 12px;
+  background: var(--yellow); color: #171614; border-color: #171614; box-shadow: 3px 3px 0 var(--side-fg); transition: transform .12s, box-shadow .12s; }
+.gh-card:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--side-fg); }
+.gh-card b { display: block; font: 800 15px/1.1 var(--display); font-stretch: 80%; letter-spacing: -0.01em; text-transform: uppercase; }
+.gh-card small { display: block; font: 600 9.5px/1.3 var(--mono); letter-spacing: -0.02em; margin-top: 2px; white-space: nowrap; opacity: .8; }
+.gh-ic { width: 34px; height: 34px; border-radius: 4px; background: #171614; color: var(--yellow); display: grid; place-items: center; }
+.gh-ic .ic { width: 20px; height: 20px; }
+.gh-go { width: 16px; height: 16px; }
+
+.paper-card { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 16px 18px;
+  background: var(--blue); color: #171614; border-color: #171614; margin: 22px 0; }
+.paper-ic { width: 48px; height: 48px; border-radius: 4px; background: #171614; color: var(--blue); display: grid; place-items: center; }
+.paper-ic .ic { width: 26px; height: 26px; }
+.paper-card .k { font: 700 11px var(--mono); letter-spacing: .12em; }
+.paper-card h3 { font: 900 24px/1 var(--display); font-stretch: 80%; letter-spacing: -0.03em; text-transform: uppercase; margin: 4px 0 6px; }
+.paper-card p { margin: 0; font-size: 14px; line-height: 1.4; }
+.paper-msg { display: block; font: 600 12px var(--mono); margin-top: 6px; }
+.paper-msg:empty { display: none; }
+.paper-card .btn { white-space: nowrap; }
+.paper-home { grid-template-columns: auto 1fr; margin: 0; }
+.paper-home .btn { grid-column: 1 / -1; justify-self: start; }
+@media (max-width: 720px) { .paper-card { grid-template-columns: auto 1fr; } .paper-card .btn { grid-column: 1 / -1; justify-self: start; } }
+.end-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.tbl .tbl-sub { display: block; font-size: 12px; color: var(--ink-2); font-weight: 400; margin-top: 2px; }
+.tbl td:first-child { min-width: 220px; }
+.live .stage-head .live-another { margin-left: auto; align-self: flex-start; white-space: nowrap; }

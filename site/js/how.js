@@ -22,7 +22,8 @@ window.HowPage = (() => {
             <span class="arrow">${icon("arrow")}</span><span class="box box-y">guess</span><span class="arrow">${icon("arrow")}</span>${frames(4, "ghost")}</div>
           <p><b>Temporal LeJEPA</b> (ours): the model sees 4 frames of a person walking and must predict the <i>fingerprints</i> of the next 4 frames,
             not the pixels. To do that it has to understand the person: their shape, clothes and how they move. A second rule, <b>SIGReg</b>,
-            keeps the fingerprints spread out, so the model cannot cheat by giving everyone the same one.</p>
+            keeps the fingerprints spread out, so the model cannot cheat by giving everyone the same one. Our final version also predicts
+            4 body bands (head to feet) of each future frame, which pushes it to describe each part of the person.</p>
           <p class="aside"><b>The single-frame version</b> (classic LeJEPA) instead shows 2 big and 4 small crops of one picture and makes all six agree.
             In the lab this turned out to be the better start on MARS (74.9 vs 69.5 validation mAP): matching partial views is very close to re-identification itself.</p>
         </div>
@@ -63,7 +64,7 @@ window.HowPage = (() => {
           <p>V-JEPA 2.1 ViT-L (300M parameters) was pretrained by Meta on millions of videos with the same idea: predict hidden parts of a video
             as fingerprints, not pixels. We trained its last 8 layers plus a small head with our step 2. It reaches <b>84.5 Rank-1 / 83.8 mAP</b>
             (the same recipe on the smaller ViT-B: 83.9 / 81.9);
-            our 5.5M-parameter model reaches <b>67.9 / 63.0</b>, and it runs in this page.</p>
+            our 5.5M-parameter model reaches <b>${window.CONTENT.ours.reranked.join(" / ")}</b>, and it runs in this page.</p>
         </div>
       </div>
 

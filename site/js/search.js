@@ -5,7 +5,7 @@
 window.SearchPage = (() => {
   const icon = (id) => `<svg class="ic"><use href="#i-${id}"/></svg>`;
   const MODELS = {
-    ours: { label: "Ours · Temporal LeJEPA", short: "Ours", run: ["tiny_sup_web_v2_p32_all"], key: (rr) => `f32_m1_c0_r${rr}` },
+    ours: { label: "Ours · Temporal LeJEPA", short: "Ours", run: ["tiny_sup_e7_parts_all", "tiny_sup_web_v2_p32_all"], key: (rr) => `f32_m1_c0_r${rr}` },
     vjepa: { label: "V-JEPA 2.1 ViT-L", short: "V-JEPA", run: null, key: (rr) => `c2m_r${rr}` },
   };
   const st = { model: "ours", rerank: 1, qi: null };

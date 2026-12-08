@@ -132,7 +132,8 @@ window.LiveTool = (() => {
     return `<div class="card live" id="live">
       <div class="stage-head"><span class="sq" style="--c:var(--mint)"><svg class="ic"><use href="#i-bolt"/></svg></span>
         <div><div class="label">LIVE · RUNS IN YOUR BROWSER</div><div class="stage-title">Cover part of the person</div>
-        <div class="stage-sub">Our model re-computes the fingerprint and searches the gallery again.</div></div></div>
+        <div class="stage-sub">Our model re-computes the fingerprint and searches the gallery again.</div></div>
+        <button class="btn btn-sm live-another" type="button" data-another><svg class="ic"><use href="#i-shuffle"/></svg>Another person</button></div>
       <div class="live-body" id="live-body"><p class="fine">Loading…</p></div>
     </div>`;
   }

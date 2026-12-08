@@ -7,6 +7,9 @@ every data file (thumbnails, query frames, rankings, fingerprints, models) is en
 The page asks for the password and decrypts in the visitor's browser. Without the password the files are
 scrambled bytes. The password itself is never stored anywhere.
 
+The paper (site_data/paper.pdf, put there by hand) is encrypted with the rest; to swap in a new version later
+without rebuilding, use scripts/pack_paper.py.
+
 Needs: python -m pip install cryptography
 
 Run from the project root (jepa-reid):

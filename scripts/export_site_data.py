@@ -42,7 +42,7 @@ RUNS = Path("outputs/runs")
 # Pretraining-only runs (no labels) and label runs used on the site. Everything about them is read from
 # their config.json; this list only says which folders to use.
 PRETRAIN_RUNS = ["mars_lejepa_tiny", "mars_temporal_tiny", "mars_temporal_tiny_web", "mars_temporal_tiny_web_v2",
-                 "mars_temporal_tiny_lup_v2", "mars_temporal_tiny_lup_v2_f34"]
+                 "mars_temporal_tiny_lup_v2", "mars_temporal_tiny_lup_v2_f34", "mars_temporal_tiny_web_v2_parts"]
 LABEL_PREFIX = "tiny_"                        # every tiny_* run with best_val.pt and config.json
 VJEPA_FINALS = ["vjepa_L_ft8_hr_cam_p32_all", "vjepa_ft8_hr_cam_p32_all"]   # our best V-JEPA model (first that exists)
 # V-JEPA runs: every vjepa_* run that saved its test fingerprints when it finished (no GPU needed here; V-JEPA is
@@ -78,6 +78,8 @@ def pretrain_info(name):
     """What a pretraining run was: objective and data."""
     cfg = read_json(RUNS / name / "config.json") or {}
     objective = "temporal" if "n_ctx" in cfg else "lejepa"
+    if cfg.get("part_pred"):
+        objective = "temporal_parts"                     # E7: also predicts body bands of the future frames
     web = cfg.get("web", "") or ""
     if not web:
         data = "mars"
@@ -104,7 +106,17 @@ def discover_runs():
         cfg = read_json(d / "config.json")
         if not cfg or "smoke" in d.name or not (d / "best_val.pt").exists():
             continue
-        init = cfg.get("init", "none")
+        init = cfg.get("init", "none").replace("\\", "/")
+        # left out of the site: the Dec 2026 improvement study except its winner (E7, body-part prediction). Those runs
+        # change switches the lab does not have; their results are in the report (chapter 8) and docs/experiments.md
+        if (cfg.get("pool", "mean") != "mean" or cfg.get("pos_other_cam") or cfg.get("neg_memory") or cfg.get("distill")
+                or cfg.get("pseudo") or cfg.get("hr")):
+            continue
+        if init.lower() != "none":
+            icfg = read_json(Path(init).parent / "config.json") or {}
+            if (Path(init).parent.name.startswith("tiny_") or float(icfg.get("xframe_weight", 0) or 0) > 0
+                    or float(icfg.get("cam_adv", 0) or 0) > 0 or icfg.get("model", "tiny") != "tiny"):
+                continue
         if init.lower() == "none":
             pre = {"objective": "none", "data": "none", "web_max_frac": None, "init_run": None}
         else:
@@ -411,7 +423,8 @@ def main():
         "runs": [{k: v for k, v in r.items() if k != "ckpt"} for r in runs],
         "vjepa_runs": [r for r in vruns if r["name"] in settings], "vjepa_best": next((n for n in VJEPA_FINALS if n in settings), None),
         "final_runs": {n: read_json(RUNS / n / "final.json") for n in
-                       ("tiny_sup_web_v2_p32_all", "vjepa_ft8_hr_cam_p32_all", "vjepa_L_ft8_hr_cam_p32_all")},
+                       ("tiny_sup_e7_parts_all", "tiny_sup_web_v2_p32_all", "vjepa_ft8_hr_cam_p32_all",
+                        "vjepa_L_ft8_hr_cam_p32_all")},
     }
     (out / "meta.json").write_text(json.dumps(meta))
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file() and "_work" not in f.parts)

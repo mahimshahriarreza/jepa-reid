@@ -50,6 +50,40 @@
   }
 
   window.countUp = countUp;
+
+  // ---------------------------------------------------------------- the paper (PDF)
+  // The PDF sits with the encrypted data (it shows MARS images), so it is decrypted here and opened from memory.
+  // The new tab is opened right away, on the click, so pop-up blockers allow it; the PDF is put in when ready.
+  window.PaperCard = (where) => `
+    <div class="card paper-card ${where === "home" ? "paper-home" : ""}">
+      <span class="paper-ic">${icon("file")}</span>
+      <div class="paper-txt">
+        <div class="k">THE PAPER · IEEE FORMAT · PDF</div>
+        <h3>${where === "home" ? "Read the full paper" : "Prefer it on paper?"}</h3>
+        <p>${where === "home"
+          ? "Everything on this site, written up properly: the methods, every experiment with its numbers, and what we learned."
+          : "The same story as these chapters, as the full write-up: methods, equations, tables and references."}</p>
+        <span class="paper-msg" role="status"></span>
+      </div>
+      <button class="btn btn-ink btn-sm" type="button" data-paper>${icon("file")}Open the PDF</button>
+    </div>`;
+  async function openPaper(btn) {
+    const msg = btn.closest(".paper-card") && btn.closest(".paper-card").querySelector(".paper-msg");
+    const say = (t) => { if (msg) msg.textContent = t; };
+    if (!Data.ready) { say("Unlock the site first: the paper is stored with the encrypted data."); return; }
+    const w = window.open("", "_blank");
+    if (w) { try { w.document.title = "Opening the paper…"; w.document.body.innerHTML = "<p style='font:16px sans-serif;padding:24px'>Decrypting the paper…</p>"; } catch (e) {} }
+    say("Opening…");
+    try {
+      const url = await Data.imageURL(C.links.paper, "application/pdf");
+      if (w && !w.closed) w.location.href = url; else window.open(url, "_blank");
+      say("");
+    } catch (e) {
+      if (w && !w.closed) w.close();
+      say("The paper isn't in this build of the site yet.");
+    }
+  }
+  window.bindPaper = (root) => root.querySelectorAll("[data-paper]").forEach((b) => { b.onclick = () => openPaper(b); });
   document.getElementById("side-chaps").innerHTML = ReportPage.chapters.map((c) =>
     `<li><a href="#/report/${c.id}" data-ch="${c.id}"><span>${String(c.id).padStart(2, "0")}</span>${c.short}</a></li>`).join("");
 
@@ -119,7 +153,7 @@
           </div>
           <table class="vs-tbl">
             <tr><th>Size</th><td><b>5.5M</b> numbers</td><td><b>300M</b> (55×)</td></tr>
-            <tr><th>Learned from</th><td>MARS + web cut-outs, no labels (by us)</td><td>millions of videos, no labels (by Meta)</td></tr>
+            <tr><th>Learned from</th><td>MARS + web cut-outs, no labels: whole frames and body parts (by us)</td><td>millions of videos, no labels (by Meta)</td></tr>
             <tr><th>Then, with labels</th><td>every layer trained</td><td>top 8 of 24 layers + a head</td></tr>
             <tr><th>Input</th><td>frames of 128×64</td><td>16-frame clips of 256×128</td></tr>
             <tr><th>Best Rank-1 / mAP</th><td><b>${fmt(o.reranked[0])} / ${fmt(o.reranked[1])}</b></td><td><b>${fmt(v.reranked[0])} / ${fmt(v.reranked[1])}</b></td></tr>
@@ -129,6 +163,8 @@
             The 55× bigger model, pretrained on far more video, finds the right person first ${Math.round(v.reranked[0] - o.reranked[0])} points more often.</p>
           <a class="vs-link" href="#/report">Read the full story in the report ${icon("arrow")}</a>
         </div>
+        <div class="label" style="margin-top:10px">The write-up</div>
+        ${window.PaperCard("home")}
         <div class="label" style="margin-top:10px">The main piece</div>
         <div class="card cta">
           <span class="avatar">${FIGS[0]}</span>
@@ -151,11 +187,10 @@
   }
 
   const ROUTES = {
-    home: { crumb: "HOME", render: home },
+    home: { crumb: "HOME", render: home, mount: async () => window.bindPaper(view) },
     search: { crumb: "SEARCH", render: () => SearchPage.render(), mount: (p) => SearchPage.mount(p), unmount: () => SearchPage.unmount() },
     lab: { crumb: "ABLATION LAB", render: () => LabPage.render(), mount: () => LabPage.mount() },
     how: { crumb: "HOW IT WORKS", render: () => HowPage.render() },
-    next: { crumb: "WHAT'S NEXT", render: () => NextPage.render() },
     report: { crumb: "REPORT", render: (sub) => ReportPage.render(sub), mount: () => ReportPage.mount() },
   };
 

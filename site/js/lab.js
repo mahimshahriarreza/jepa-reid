@@ -23,7 +23,8 @@ window.LabPage = (() => {
                                        ["lup", "+ LUPerson (½ of each step)"], ["lup34", "+ LUPerson (⅓ of each step)"]] }] },
         { id: "pre", n: 2, title: "Pretraining task", sub: "how it learns without labels", ic: "eye", c: "var(--mint)",
           opts: [{ k: "objective", vals: [["none", "None · random start"], ["lejepa", "Single frame · 2 big + 4 small crops agree"],
-                                            ["temporal", "Temporal · 4 past frames → 4 future"]] }] },
+                                            ["temporal", "Temporal · 4 past frames → 4 future"],
+                                            ["temporal_parts", "Temporal + body parts · also predict 4 body bands"]] }] },
         { id: "enc", n: 3, title: "Encoder", sub: "ViT-Tiny · 12 layers · 5.5M parameters", ic: "layers", c: "var(--blue)", opts: [] },
         { id: "lab", n: 4, title: "Training with labels", sub: "ID loss + triplet loss", ic: "tag", c: "var(--yellow)",
           opts: [{ k: "labels", vals: [[1, "On"], [0, "Off · no labels at all"]] },
@@ -36,8 +37,9 @@ window.LabPage = (() => {
                  { k: "c", label: "Camera normalisation", vals: [[0, "Off"], [1, "On"]] },
                  { k: "r", label: "Re-ranking", vals: [[0, "Off"], [1, "On"]] }] },
       ],
-      start: { data: "web_v2", objective: "temporal", labels: 1, tricks: 1, P: 32, all: 0, f: 32, m: 1, c: 0, r: 0 },
-      presets: (meta) => [["★ Final model (625 people)", "tiny_sup_web_v2_p32_all", { f: 32, m: 1, c: 0, r: 1 }],
+      start: { data: "web_v2", objective: "temporal_parts", labels: 1, tricks: 1, P: 32, all: 0, f: 32, m: 1, c: 0, r: 0 },
+      presets: (meta) => [["★ Final model (625 people)", "tiny_sup_e7_parts_all", { f: 32, m: 1, c: 0, r: 1 }],
+                      ["Before body parts (625 people)", "tiny_sup_web_v2_p32_all", { f: 32, m: 1, c: 0, r: 1 }],
                       ["Best on 525 people", best525(meta), { f: 32, m: 1, c: 0, r: 0 }],
                       // these two are ideas, not single runs: they stay ticked while the idea holds
                       ["Random start", "tiny_tricks_scratch", { f: 32, m: 1, c: 0, r: 0 }, (s) => !!s.labels && s.objective === "none"],
@@ -64,7 +66,7 @@ window.LabPage = (() => {
       },
       describe(s) {
         const pre = s.objective === "none" ? "a random start"
-          : `${s.objective === "temporal" ? "temporal" : "single-frame"} pretraining on ${{ mars: "MARS only", web_v1: "MARS + web cut-outs v1",
+          : `${{ temporal: "temporal", temporal_parts: "temporal + body-part", lejepa: "single-frame" }[s.objective]} pretraining on ${{ mars: "MARS only", web_v1: "MARS + web cut-outs v1",
               web_v2: "MARS + web cut-outs v2", lup: "MARS + web cut-outs + LUPerson", lup34: "MARS + web cut-outs + LUPerson (⅓)" }[s.data]}`;
         return s.labels ? `Labels (${s.all ? 625 : 525} people, ${s.P} per step, ${s.tricks ? "with extras" : "plain"}) on top of ${pre}.`
           : `No labels at all: just ${pre}.`;
@@ -296,7 +298,7 @@ window.LabPage = (() => {
       return [r.size === "large" ? "ViT-L" : "", `${r.blocks === 12 && r.size !== "large" ? "all 12" : "last " + r.blocks} layers`, r.hr ? "256×128" : "128×64", `P${r.P}`, r.cam_adv ? "cam loss" : "",
         r.pretrain !== "none" ? r.pretrain.replace("cut_", "cut-outs ") : "", r.extra ? "+iLIDS" : "", r.train_all ? "625" : ""].filter(Boolean).join(" · ");
     }
-    const obj = { none: "random", lejepa: "single-frame", temporal: "temporal" }[r.objective];
+    const obj = { none: "random", lejepa: "single-frame", temporal: "temporal", temporal_parts: "body parts" }[r.objective];
     const data = r.objective === "none" ? "" : { mars: "MARS", web_v1: "web v1", web_v2: "web v2", lup: "LUPerson" }[r.data] +
       (r.data === "lup" && r.web_max_frac && r.web_max_frac < 0.4 ? " ⅓" : "");
     if (r.kind === "pretrain") return [obj, data, "no labels"].filter(Boolean).join(" · ");
@@ -334,6 +336,7 @@ window.LabPage = (() => {
     document.querySelectorAll("#l-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.m === st.model));
     drawPresets();
     drawDiagram(); drawScore(); drawBoard(); drawMini(); drawLive();
+    view.querySelector("#l-another").hidden = st.model === "ours";     // ours: the button sits on the live card instead
   }
 
   let liveKey = null;
@@ -388,7 +391,9 @@ window.LabPage = (() => {
       const b = e.target.closest("[data-run]");
       if (b) jumpTo(b.dataset.run);
     });
-    view.querySelector("#l-another").addEventListener("click", () => { st.qi = Math.floor(Math.random() * meta.query.length); drawMini(); drawLive(); });
+    const another = () => { st.qi = Math.floor(Math.random() * meta.query.length); drawMini(); drawLive(); };
+    view.querySelector("#l-another").addEventListener("click", another);
+    els.live.addEventListener("click", (e) => { if (e.target.closest("[data-another]")) another(); });   // the live card's own button
     update();
   }
 

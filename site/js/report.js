@@ -75,13 +75,14 @@ window.ReportPage = (() => {
       ${figure("2.4", "Label-free results on MARS", table({ head: ["Model (no labels)", "Rank-1", "mAP", "Camera probe"], rows: [
         ["Raw pixels", "8.6", "3.8", "57%"], ["LeJEPA, ViT-Tiny (baseline)", "27.4", "12.8", "—"], ["<b>Temporal LeJEPA (ours)</b>", "<b>33.9</b>", "<b>17.3</b>", "76%"],
         { sub: true, cells: ["+ extra training, no pairs (control)", "32.7", "17.3", "78%"] }, { sub: true, cells: ["+ pull guessed same-person pairs together", "36.1", "18.2", "66%"] },
-        { sub: true, cells: ["+ contrastive guessed pairs", "36.0", "18.9", "72%"] }, ["“who” part of a who/how split", "30.6", "15.5", "—"]], hi: [2] }),
-        "Guessed pairs: two clips on different cameras that pick each other as best match. Keeping the most confident half gave pairs that were 93% right.")}
+        { sub: true, cells: ["+ contrastive guessed pairs", "36.0", "18.9", "72%"] }, ["“who” part of a who/how split", "30.6", "15.5", "—"],
+        ["Temporal LeJEPA + web cut-outs v2 (chapter 6)", "29.6", "18.5", "—"], { sub: true, cells: ["<b>+ pseudo-identities (chapter 8)</b>", "<b>46.0</b>", "<b>31.2</b>", "64%"] }], hi: [2, 8] }),
+        "Guessed pairs: two clips on different cameras that pick each other as best match. Keeping the most confident half gave pairs that were 93% right. Pseudo-identities came much later: whole groups of clips that look like one person.")}
       <p>Temporal LeJEPA beat the baseline (27.4 → 33.9), and its predictions were real: about 18× more accurate than a lazy
         "the future looks like the past" guess. But the camera probe still guessed the camera <b>76%</b> of the time.
         A camera's colours and background are perfectly predictable from frame to frame, so a prediction task has every
         reason to keep them.</p>
-      ${callout("meant", "Four very different label-free ideas all stopped between 33% and 36%. When different ideas hit the same ceiling, the ceiling is probably the network: a small model that had only seen MARS. Next: a much bigger model that had seen far more video.")}` },
+      ${callout("meant", "Four very different label-free ideas all stopped between 33% and 36%, so we turned to a much bigger model that had seen far more video. Much later, one more label-free idea did break through: grouping all training clips into pseudo-people and treating each group as a person reached 46.0% (chapter 8).")}` },
 
     // ------------------------------------------------------------------------------------------------ 3
     { id: 3, short: "V-JEPA 2.1, frozen", title: "Borrowing a big world model", kicker: "Meta's V-JEPA 2.1: frozen, label-free, then labels", c: "var(--pink)",
@@ -212,8 +213,9 @@ window.ReportPage = (() => {
         couldn't add much. <b>Our small model is where they paid off:</b></p>
       ${figure("6.2", "Our Temporal LeJEPA, pretrained with and without cut-outs (all 625 people, re-ranked)", bars({
         rows: [{ label: "random start", values: [58.6, 52.6] }, { label: "MARS only", values: [64.0, 57.7] },
-          { label: "+ web cut-outs v1", values: [65.9, 59.8] }, { label: "+ web cut-outs v2", values: [67.9, 63.0], hi: true }],
-        series: ["Rank-1", "mAP"], max: 80 }), "Our best Temporal LeJEPA: 65.5 / 53.5 plain, 66.0 / 53.8 with extras, 67.9 / 63.0 re-ranked. Camera probe 47%.")}
+          { label: "+ web cut-outs v1", values: [65.9, 59.8] }, { label: "+ web cut-outs v2", values: [67.9, 63.0] },
+          { label: "+ body-part prediction (chapter 8)", values: [69.4, 64.5], hi: true }],
+        series: ["Rank-1", "mAP"], max: 80 }), "With cut-outs v2: 65.5 / 53.5 plain, 66.0 / 53.8 with extras, 67.9 / 63.0 re-ranked (camera probe 47%). Body-part prediction, the one winner of chapter 8, then lifted it to 69.4 / 64.5.")}
       <h3>More of it? LUPerson</h3>
       <p>Data clearly helped, so we fetched more: 100 street-walking videos from 100 cities (the LUPerson list), 3 minutes each
         (5 hours). Walking-camera footage keeps people in view only briefly, so it gave 2,302 new people: about 1.8× our pool, not
@@ -240,71 +242,151 @@ window.ReportPage = (() => {
         settings, the same number of steps, and the same <b>768 images per step</b> (128 pictures × 6 views, against 96 clips ×
         8 frames). The only difference is the task.</p>
       ${callout("key", "Single-frame LeJEPA shows the model 2 big and 4 small crops of one person and makes them all agree: a crop of just the legs must land near the whole person. That is almost exactly the re-ID problem (partial views, different framing, same identity). Temporal prediction spends its effort on how the pose changes, which matters less for telling people apart. Its features <i>look</i> better on their own, but adapt worse once labels arrive.")}
-      ${callout("meant", "Pretraining without labels clearly helps (+10 validation points). On MARS, the simpler single-frame task is the better start, and web cut-outs lifted the temporal model to the same level. The natural next experiment is single-frame LeJEPA with web cut-outs.")}` },
+      ${callout("meant", "Pretraining without labels clearly helps (+10 validation points). On MARS, the simpler single-frame task is the better start, and web cut-outs lifted the temporal model to the same level. Asking the temporal model to also predict body parts (chapter 8) later took it past single-frame LeJEPA (75.35 vs 74.9), although single-frame LeJEPA never got the web cut-outs.")}` },
 
     // ------------------------------------------------------------------------------------------------ 8
-    { id: 8, short: "What we learned", title: "What we take away", kicker: "Lessons, limits and next steps", c: "var(--yellow)",
+    { id: 8, short: "Ten ideas, one winner", title: "Ten ideas, one winner", kicker: "Improving our Temporal LeJEPA, one change at a time", c: "var(--pink)",
       body: () => `
-      ${figure("8.1", "The final scoreboard", table({ head: ["Model", "Parameters", "Rank-1", "mAP", "Re-ranked"], rows: [
+      <p>With four days left before submission we tested ten ideas for our own model. Each changed one thing on top of the
+        cut-out v2 Temporal LeJEPA from chapter 6, which scored 74.3 validation mAP with both of two seeds. Repeating a run with
+        another seed can move validation mAP by up to 1.7 points, so the rules were fixed before any result came in:</p>
+      <div class="defs">
+        <div><b>Two seeds</b><span>Every idea runs twice; pretraining ideas are judged by the label stage that follows them.</span></div>
+        <div><b>Pass mark 74.8</b><span>The mean must beat the start by half a point, and neither seed may fall below 74.0.</span></div>
+        <div><b>Close calls</b><span>A mean within 0.3 of the mark earns a third seed.</span></div>
+        <div><b>Test never decides</b><span>Test scores are recorded, but only validation people choose.</span></div>
+      </div>
+      ${figure("8.1", "Every idea after the label stage (validation mAP, 525 people)", table({ head: ["Idea", "Seeds", "Mean", "Before labels", "Verdict"], rows: [
+        ["Start: cut-outs v2<small class=\"tbl-sub\">chapter 6</small>", "74.3, 74.3", "74.30", "39.7", "—"],
+        ["E1 Weight the frames<small class=\"tbl-sub\">attention picks sharp, unblocked frames</small>", "74.5, 75.2, 73.5", "74.40", "—", "no gain"],
+        ["E2 Other-camera positives<small class=\"tbl-sub\">the triplet's positive comes from another camera</small>", "74.3, 74.8, 74.5", "74.53", "—", "no gain"],
+        ["E3 Memory of look-alikes<small class=\"tbl-sub\">2,048 earlier fingerprints as extra negatives</small>", "73.7, 73.7", "73.70", "—", "no gain"],
+        ["E4 Learn from V-JEPA<small class=\"tbl-sub\">copy ViT-B's view of who looks like whom</small>", "73.6, 74.3", "73.95", "—", "no gain"],
+        ["E5 Agreement across time<small class=\"tbl-sub\">frames must agree with the clip's past</small>", "72.7, 72.8", "72.75", "42.7", "no gain"],
+        ["E6 Hide the camera early<small class=\"tbl-sub\">camera loss during pretraining</small>", "74.4, 74.9, 74.2", "74.50", "40.9", "no gain"],
+        ["<b>E7 Predict body parts</b><small class=\"tbl-sub\">also predict 4 body bands of the future frames</small>", "<b>75.5, 75.2</b>", "<b>75.35</b>", "36.7", "<b>passes</b>"],
+        ["E8 Pseudo-identities<small class=\"tbl-sub\">groups of look-alike clips stand in for names</small>", "72.2, 73.1", "72.65", "55.1", "no gain"],
+        ["E9 Bigger, sharper<small class=\"tbl-sub\">ViT-Small (22M) at 256×128</small>", "74.1, 73.8", "73.95", "40.1", "no gain"],
+        ["E7 + E1 together<small class=\"tbl-sub\">the two early passes stacked</small>", "73.8, 74.5", "74.15", "—", "below E7"]], hi: [7] }),
+        "“Before labels”: validation mAP of the pretrained model on its own. E10 is a test, not a change: see Fig 8.4.")}
+      <h3>The winner: predict body parts</h3>
+      <p>Temporal LeJEPA predicts one summary per future frame, and a summary can lose small details such as a bag strap or the
+        colour of the shoes, which look the same on every camera. E7 also cuts every frame into 4 horizontal bands (head to feet)
+        and makes the model predict each band of the future frames as well. Both seeds cleared the mark, and the test set, which
+        never decides anything, agrees.</p>
+      ${figure("8.2", "Test mAP of the two seeds", bars({ rows: [
+        { label: "Start: cut-outs v2", values: [51.2, 49.4] }, { label: "E7: + body-part prediction", values: [54.3, 53.4], hi: true }],
+        series: ["seed 0", "seed 1"], max: 60 }), "About 3.5 mAP points on test, on both seeds. E7 is the only idea where both seeds and the test set agree.")}
+      ${callout("key", "E7 was the <i>worst</i> idea before labels (36.7) and the best after them. The label-free score only reads the frame's summary, which loses a little to the new task. The body bands force the rest of the model to describe each part of the person, and the label stage can pull that detail into the fingerprint.")}
+      <h3>Better without labels, worse with them</h3>
+      ${figure("8.3", "Before labels vs after labels (validation mAP)", table({ head: ["Pretraining", "Before labels", "After labels"], rows: [
+        ["Start: cut-outs v2", "39.7", "74.30"], ["E5 Agreement across time", "42.7 ↑", "72.75 ↓"], ["E6 Hide the camera from the start", "40.9 ↑", "74.50 ="],
+        ["E8 Pseudo-identities", "55.1 ↑", "72.65 ↓"], ["E9 ViT-Small, 256×128", "40.1 =", "73.95 ↓"], ["<b>E7 Predict body parts</b>", "36.7 ↓", "<b>75.35 ↑</b>"]], hi: [5] }),
+        "The same pattern as chapter 7's single-frame rematch: the label-free score is a poor guide to how well a model will learn from labels.")}
+      <div class="steps">
+        <div><b>E5, agreement across time.</b> Every frame of a MARS clip comes from one camera with one background, so asking the frames to agree rewards the camera as much as the person (camera probe 58% against 48%).</div>
+        <div><b>E6, the camera loss in pretraining.</b> It did hide the camera (its guesser ended at 18%, below the 23% of always guessing the busiest camera), but the label stage's own camera loss already does that job.</div>
+        <div><b>E8, pseudo-identities.</b> Every 5 epochs, all 7,040 training clips are grouped by how alike they look (k-reciprocal distance and DBSCAN), and each group is treated as a person. With no names at all this lifted validation mAP from 39.7 to <b>55.1</b> and test Rank-1 from 29.6 to <b>46.0</b>, our best label-free result. But the groups were only about half pure, so they taught the model to merge people who look alike, which labels then have to undo.</div>
+        <div><b>E9, a bigger model.</b> Four times the parameters and four times the pixels matched the small model before labels and fell slightly behind after. It learned the camera more strongly (probe 70%) and, with 525 people, peaked early. Its label stage kept the settings tuned for ViT-Tiny, so a retuned recipe might close the gap.</div>
+      </div>
+      <h3>Label-stage ideas, and a lucky draw</h3>
+      <p>E1 (weighting frames by an attention score) passed on its first two seeds, 74.5 and 75.2, while scoring <i>below</i> the
+        start on the test set. A third seed gave 73.5, and stacked on E7 it made things worse (74.15 against 75.35), so it was
+        dropped. E2 and E3 changed which examples the triplet loss sees and gained nothing; E4, copying how fine-tuned V-JEPA ViT-B
+        arranges people, made the small model more camera-blind (probe 52–53%) without making it better at telling people apart.</p>
+      <h3>Does V-JEPA use motion? (E10)</h3>
+      ${figure("8.4", "Fine-tuned V-JEPA ViT-L with the frames of each test clip reordered", table({ head: ["Frames", "Rank-1", "mAP"], rows: [
+        ["In order", "<b>83.2</b>", "<b>75.0</b>"], ["Played backwards", "82.6", "74.8"], ["Shuffled in pairs", "82.7", "74.2"], ["Fully shuffled", "81.5", "72.8"]], hi: [0] }),
+        "A full shuffle also breaks the two-frame blocks V-JEPA reads together, which explains part of its small loss.")}
+      <p>Reversing or shuffling the frames costs at most 1.7 Rank-1 points. V-JEPA recognises people almost entirely by how they
+        look, and that is where fine detail matters most.</p>
+      <h3>The final model</h3>
+      <p>With E7 the only winner, the final recipe is Temporal LeJEPA with web cut-outs and body-part prediction, then the unchanged
+        label stage, retrained on all 625 people for 42 epochs (the average of the two seeds' best epochs).</p>
+      ${figure("8.5", "Our final model vs the previous one (all 625 people, test)", table({ head: ["Model", "Plain", "Extras", "Extras + re-ranked", "Camera probe"], rows: [
+        ["Temporal LeJEPA + cut-outs v2", "65.5 / 53.5", "66.0 / 53.8", "67.9 / 63.0", "47%"],
+        ["<b>+ body-part prediction (final)</b>", "<b>67.8 / 55.7</b>", "<b>67.7 / 55.8</b>", "<b>69.4 / 64.5</b>", "50%"]], hi: [1] }),
+        "Rank-1 / mAP. Counting only matches on other cameras, the final model reaches 73.8 / 60.7.")}
+      ${callout("meant", "One idea in ten survived a fair test, and it was the one that asked the model to describe the person in more detail. More size, more camera hiding and better label-free scores did not carry over once labels arrived.")}` },
+
+    // ------------------------------------------------------------------------------------------------ 9
+    { id: 9, short: "What we learned", title: "What we take away", kicker: "Lessons, limits and next steps", c: "var(--yellow)",
+      body: () => `
+      ${figure("9.1", "The final scoreboard", table({ head: ["Model", "Parameters", "Rank-1", "mAP", "Re-ranked"], rows: [
         ["Raw pixels", "—", "8.6", "3.8", "—"], ["LeJEPA, no labels (baseline)", "5.5M", "27.4", "12.8", "—"], ["Temporal LeJEPA, no labels", "5.5M", "33.9", "17.3", "—"],
+        ["Temporal LeJEPA + cut-outs + pseudo-identities, no labels", "5.5M", "46.0", "31.2", "45.5 / 36.0"],
         ["Frozen V-JEPA ViT-B + head", "87M", "54.0", "38.5", "59.0 / 51.7"],
-        ["<b>Temporal LeJEPA + web cut-outs + labels</b>", "5.5M", "<b>66.0</b>", "<b>53.8</b>", "<b>67.9 / 63.0</b>"],
+        ["Temporal LeJEPA + web cut-outs + labels", "5.5M", "66.0", "53.8", "67.9 / 63.0"],
+        ["<b>+ body-part prediction (our final model)</b>", "5.5M", "<b>67.7</b>", "<b>55.8</b>", "<b>69.4 / 64.5</b>"],
         ["V-JEPA ViT-B fine-tuned", "87M", "81.6", "71.9", "83.9 / 81.9"],
         ["Ensemble of 3 V-JEPA ViT-B models", "3 × 87M", "82.0", "73.1", "83.8 / 82.7"],
-        ["<b>V-JEPA ViT-L fine-tuned (best)</b>", "300M", "<b>83.2</b>", "<b>76.0</b>", "<b>84.5 / 83.8</b>"]], hi: [4, 7] }),
+        ["<b>V-JEPA ViT-L fine-tuned (best)</b>", "300M", "<b>83.2</b>", "<b>76.0</b>", "<b>84.5 / 83.8</b>"]], hi: [6, 9] }),
         "Test-time extras included where the models support them.")}
       <h3>Lessons</h3>
       <ol class="lessons">
         <li><b>Learning without labels keeps whatever is easy to predict, and the camera is easy to predict.</b> We saw it with LeJEPA, Temporal LeJEPA, frozen V-JEPA (97% camera, 4% person), and every label-free goal we put on top.</li>
-        <li><b>Pretraining is still an excellent foundation.</b> It beat a random start by about 10 validation points; V-JEPA's huge pretraining is worth ~16 points more.</li>
+        <li><b>A better label-free score does not mean a better start.</b> Single-frame vs temporal, agreement across time, pseudo-identities and the bigger model all looked better (or no worse) before labels and lost after them; body-part prediction looked worse and won.</li>
+        <li><b>Detail came from the task, not from size.</b> Asking for each body part helped; four times the parameters and pixels did not.</li>
+        <li><b>Pretraining is still an excellent foundation.</b> With identical label training, our final pretraining beats a random start by about 11 points (69.4 vs 58.6 Rank-1); V-JEPA's huge pretraining is worth about 15 more.</li>
         <li><b>A falling loss doesn't mean the real task improves.</b> Measure the real task, and use diagnostics like the camera probe.</li>
-        <li><b>How you read a model matters.</b> The same frozen V-JEPA scored 4.3% or 29% depending only on where we looked.</li>
+        <li><b>How you read a model matters.</b> The same frozen V-JEPA scored 4.3% or 27.3% depending only on where we looked.</li>
         <li><b>Letting features adapt beats a bigger model, until both adapt.</b> Fine-tuning 4 layers of ViT-B beat frozen ViT-L (3× larger) by 11 points; with the full recipe on both, ViT-L wins by 4 mAP.</li>
         <li><b>More data helps only if it's the right data.</b> 100 more MARS people helped; iLIDS-VID and LUPerson did not.</li>
-        <li><b>One run is not a result.</b> Repeating a recipe with another seed moved test scores by up to 2 points, so small gaps need repeats.</li>
-        <li><b>Check whether the training signal ran out.</b> Noticing 98% solved triplets led to 32 people per step, the best late gain.</li>
+        <li><b>One run is not a result.</b> Attention pooling passed on two seeds and failed on three. Rules fixed in advance (seeds, a pass mark, a third seed for close calls) kept a lucky draw out of the final model.</li>
         <li><b>Test your own hypothesis fairly.</b> The single-frame rematch overturned our "temporal is better" story, and that's a result too.</li>
       </ol>
       <h3>Limits</h3>
       <div class="steps">
-        <div><b>Mostly single runs.</b> Where we repeated a run with another seed, test scores moved by up to 2 points (and the camera probe by up to 14). Big steps are far above that noise; 1-point steps are not.</div>
+        <div><b>Seeds.</b> The improvement study used 2–3 seeds per idea, but the V-JEPA runs and both final models were trained once. Repeats moved validation mAP by up to 1.7 points; big steps are far above that, 1-point steps are not.</div>
         <div><b>One main dataset.</b> A cross-dataset test would show how well it travels.</div>
-        <div><b>Camera reduced, not removed.</b> The best probe is 43%, still well above 17% chance.</div>
-        <div><b>Use of motion unproven.</b> Our ViT-Tiny averages frames, so it ignores order at test time; V-JEPA could use motion, but we haven't tested it directly (for example by shuffling frames).</div>
+        <div><b>Camera reduced, not removed.</b> The best camera probes are 44–50%, still well above the 23% of always guessing the busiest camera.</div>
+        <div><b>Little use of motion.</b> Our ViT-Tiny averages frames, and fine-tuned V-JEPA barely notices shuffled frames. Neither has been pushed to use the way people walk.</div>
       </div>
       <h3>Next steps</h3>
-      <p>We are now testing ten ideas to improve our Temporal LeJEPA, one change at a time, and adding the results as they come in.</p>
-      <a class="btn btn-yellow btn-sm" href="#/next"><svg class="ic"><use href="#i-bolt"/></svg>What we try next</a>` },
+      <div class="steps">
+        <div><b>Build on body parts.</b> More or finer body regions, and fingerprints that include the part features as well as the summary.</div>
+        <div><b>Pseudo-identities alongside labels.</b> Group unlabelled footage into pseudo-people and train on them together with the labelled people, so they add people instead of replacing names.</div>
+        <div><b>A recipe for the bigger model.</b> Give ViT-Small its own learning rate, schedule and regularisation, and more training people.</div>
+        <div><b>A second dataset.</b> Check that the conclusions hold beyond MARS.</div>
+      </div>
+      <div class="end-links">
+        <button class="btn btn-yellow btn-sm" type="button" data-paper>${'<svg class="ic"><use href="#i-file"/></svg>'}Read the paper (PDF)</button>
+        <a class="btn btn-sm" href="${window.CONTENT.links.repo}" target="_blank" rel="noopener">${'<svg class="ic"><use href="#i-github"/></svg>'}All the code on GitHub</a>
+      </div>` },
   ];
 
   // ---------------------------------------------------------------- overview
   function overview() {
     return `
     <div class="page-head">
-      <span class="eyebrow"><span class="dot" style="--c:var(--blue)"></span>THE REPORT · 8 SHORT CHAPTERS</span>
+      <span class="eyebrow"><span class="dot" style="--c:var(--blue)"></span>THE REPORT · 9 SHORT CHAPTERS</span>
       <h1>The whole <mark data-tag="CASE FILE · 2026">story.</mark></h1>
       <p>What we tried, in the order we tried it, failures included. They explain the final design. Every number is on the
         MARS test set; every choice was made on separate validation people.</p>
     </div>
+    ${window.PaperCard ? window.PaperCard("report") : ""}
     <div class="rep-stats">
       <div class="card"><span class="label">Best overall</span><b>84.5</b><small>Rank-1 (83.8 mAP), V-JEPA ViT-L fine-tuned + re-ranking</small></div>
-      <div class="card"><span class="label">Ours</span><b>67.9</b><small>Rank-1 (63.0 mAP), Temporal LeJEPA + cut-outs + re-ranking</small></div>
-      <div class="card"><span class="label">Label-free ceiling</span><b>36.1</b><small>best Rank-1 without any labels</small></div>
-      <div class="card"><span class="label">The surprise</span><b>74.9</b><small>val mAP: single frame beat temporal (69.5)</small></div>
+      <div class="card"><span class="label">Ours</span><b>69.4</b><small>Rank-1 (64.5 mAP), Temporal LeJEPA + cut-outs + body parts + re-ranking</small></div>
+      <div class="card"><span class="label">Without any labels</span><b>46.0</b><small>best Rank-1, from pseudo-identities</small></div>
+      <div class="card"><span class="label">Ten ideas</span><b>1</b><small>passed a fair test: predicting body parts</small></div>
     </div>
     <div class="tldr card"><span class="callout-k">IN ONE PARAGRAPH</span>
       <p>We built our own label-free video world model, <b>Temporal LeJEPA</b>, which beat plain LeJEPA but, like every label-free
         idea we tried, kept learning the <i>camera</i> instead of the person. Meta's much bigger <b>V-JEPA 2.1</b> had the same problem
         until we used the person labels. Then, step by step and always checked on validation people, we took ViT-B from 54% to
         <b>83.9%</b> Rank-1, and the same recipe on the bigger ViT-L reached <b>84.5%</b> (83.8% mAP). Our own model, given the same
-        labels, the same tricks and person cut-outs from web video, reached <b>67.9%</b>. The final rematch showed that plain
-        single-frame LeJEPA was an even better starting point on MARS.</p>
+        labels, the same tricks and person cut-outs from web video, reached <b>67.9%</b>. A rematch showed that plain single-frame
+        LeJEPA was an even better starting point on MARS. Finally we tested ten ideas for our model under fixed rules; one passed,
+        predicting body parts as well as whole frames, and it lifted our final model to <b>69.4%</b> Rank-1 (64.5% mAP).</p>
     </div>
     ${figure("0.1", "The journey (Rank-1 on MARS test)", bars({ rows: [
       { label: "Raw pixels", values: 8.6, dim: true }, { label: "LeJEPA, no labels", values: 27.4 }, { label: "Temporal LeJEPA (ours), no labels", values: 33.9 },
-      { label: "+ guessed same-person pairs", values: 36.1 }, { label: "Frozen V-JEPA ViT-B + labelled head", values: 54.0 },
+      { label: "+ guessed same-person pairs", values: 36.1 }, { label: "+ cut-outs, pseudo-identities, no labels", values: 46.0 },
+      { label: "Frozen V-JEPA ViT-B + labelled head", values: 54.0 },
       { label: "Frozen V-JEPA ViT-L + labelled head", values: 57.1 }, { label: "Temporal LeJEPA + labels, all improvements", values: 62.3 },
-      { label: "… + web cut-outs v2, re-ranked", values: 67.9, hi: true }, { label: "V-JEPA ViT-B, 4 layers fine-tuned", values: 68.3 },
+      { label: "… + web cut-outs v2, re-ranked", values: 67.9 }, { label: "… + body-part prediction, re-ranked (ours, final)", values: 69.4, hi: true },
+      { label: "V-JEPA ViT-B, 4 layers fine-tuned", values: 68.3 },
       { label: "… 8 layers + erasing", values: 76.8 }, { label: "… + camera loss, all 625 people, extras", values: 80.5 },
       { label: "… + 32 people per step", values: 81.6 }, { label: "… + re-ranking", values: 83.9 },
       { label: "Same recipe on V-JEPA ViT-L, re-ranked (best)", values: 84.5, hi: true }], max: 100, unit: "%" }))}
@@ -336,6 +418,6 @@ window.ReportPage = (() => {
   return {
     chapters: CHAPTERS.map((c) => ({ id: c.id, short: c.short })),
     render: (sub) => (sub ? chapter(+sub) : overview()),
-    mount: async () => window.Charts.mount(document.getElementById("view")),
+    mount: async () => { const v = document.getElementById("view"); if (window.bindPaper) window.bindPaper(v); return window.Charts.mount(v); },
   };
 })();
